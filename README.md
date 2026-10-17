@@ -4,7 +4,7 @@
 
 把 macOS 屏幕操作变成便于分享的 GIF：保留画面变化，裁掉静止区域，压缩等待时间。
 
-**[下载 macOS App · DMG · v1.5.0](https://github.com/bubble-wu/screen2gif/releases/download/v1.5.0/screen2gif-v1.5.0-macOS-arm64.dmg)** · [所有版本](https://github.com/bubble-wu/screen2gif/releases) · [下载 CLI 源码](https://github.com/bubble-wu/screen2gif/archive/refs/heads/main.zip)
+**[下载 macOS App · DMG · v1.6.0](https://github.com/bubble-wu/screen2gif/releases/download/v1.6.0/screen2gif-v1.6.0-macOS-arm64.dmg)** · [所有版本](https://github.com/bubble-wu/screen2gif/releases) · [下载 CLI 源码](https://github.com/bubble-wu/screen2gif/archive/refs/heads/main.zip)
 
 App：macOS 15+ · Apple Silicon（M1 及更新芯片）· 约 13 MB。Intel Mac 可[从源码构建](docs/development.md)。App 与 CLI 均需 Node.js ≥ 18 和 ffmpeg。
 
