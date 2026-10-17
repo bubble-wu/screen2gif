@@ -8,7 +8,9 @@ enum Converter {
       .appendingPathComponent("cli/bin/screen2gif")
   }
 
-  static func convert(mov: URL, regionPicked: Bool, settings: ExportSettings, completion: @escaping (Result<URL, Error>) -> Void) {
+  static func convert(mov: URL, regionPicked: Bool, settings: ExportSettings,
+                      trackURL: URL? = nil,
+                      completion: @escaping (Result<URL, Error>) -> Void) {
     let stampFormatter = DateFormatter()
     stampFormatter.dateFormat = "yyyyMMdd-HHmmss"
     let out = settings.directory
@@ -40,7 +42,11 @@ enum Converter {
     let process = Process()
     process.executableURL = cli
     // 圈选录制时用户已经框定取景，禁用 auto 裁剪，避免成片被裁到只剩运动区域
-    process.arguments = settings.arguments(input: mov, output: out, regionPicked: regionPicked)
+    if settings.smooth, let trackURL {
+      process.arguments = settings.smoothArguments(input: mov, output: out, track: trackURL)
+    } else {
+      process.arguments = settings.arguments(input: mov, output: out, regionPicked: regionPicked)
+    }
     if let watermarkURL { process.arguments! += ["--watermark-overlay", watermarkURL.path] }
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = searchPATH()

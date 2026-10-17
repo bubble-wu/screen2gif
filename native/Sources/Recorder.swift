@@ -36,11 +36,15 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
   private var current: Run?
   // Keep abandoned streams alive during bounded, best-effort cleanup.
   private var retiring: [UUID: Run] = [:]
+  /// Captured region (CG global points) + points→pixels scale of the last
+  /// start(), so the cursor logger can map samples into source pixels.
+  private(set) var lastGeometry: (region: CGRect, scale: CGFloat)?
   var isRecording: Bool { lifecycle.isRecording }
   var onFinished: ((URL) -> Void)?
   var onFailed: ((Error) -> Void)?
 
-  func start(region: CGRect?, to url: URL, excluding excludedWindowIDs: [Int] = []) async throws {
+  func start(region: CGRect?, to url: URL, excluding excludedWindowIDs: [Int] = [],
+             smooth: Bool = false) async throws {
     abort()
     let run = Run(id: lifecycle.begin(), url: url)
     current = run
@@ -59,6 +63,7 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
       } ?? CGFloat(display.width) / display.frame.width
       let src = (region ?? display.frame).intersection(display.frame)
       guard src.width >= 8, src.height >= 8 else { throw RecorderError.noDisplay }
+      lastGeometry = (src, scale)
       let config = SCStreamConfiguration()
       config.sourceRect = CGRect(x: src.minX - display.frame.minX, y: src.minY - display.frame.minY,
                                  width: src.width, height: src.height)
@@ -67,6 +72,9 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
       config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
       config.capturesAudio = false
       config.captureResolution = .best
+      // Smooth mode renders its own cursor, so the system cursor must stay out
+      // of the capture or the export shows two pointers.
+      config.showsCursor = !smooth
       let excluded = content.windows.filter { excludedWindowIDs.contains(Int($0.windowID)) }
       // Exclude this app as well, so a just-created overlay missing from the
       // window snapshot can never leak into the recording.

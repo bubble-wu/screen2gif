@@ -40,6 +40,7 @@ struct ExportSettings: Sendable {
   let revealAfterExport: Bool
   var watermarkEnabled: Bool = false
   var watermarkText: String = ""
+  var smooth: Bool = false
 
   var effectiveWatermarkText: String? {
     let text = TextWatermark.normalized(watermarkText)
@@ -49,6 +50,13 @@ struct ExportSettings: Sendable {
   func arguments(input: URL, output: URL, regionPicked: Bool) -> [String] {
     ["convert", input.path, "-o", output.path] + quality.cliArguments
       + (regionPicked ? ["--crop", "off"] : [])
+  }
+
+  /// Smooth mode bypasses the keyframe pipeline entirely; the cursor track
+  /// sidecar drives camera + rendered cursor.
+  func smoothArguments(input: URL, output: URL, track: URL) -> [String] {
+    ["convert", input.path, "-o", output.path, "--smooth", "--track", track.path,
+     "--width", String(quality.width)]
   }
 }
 
@@ -85,6 +93,9 @@ final class AppPreferences: ObservableObject {
       storage.set(watermarkText, forKey: "watermarkText")
     }
   }
+  @Published var smooth: Bool {
+    didSet { storage.set(smooth, forKey: "smoothMode") }
+  }
 
   init(storage: PreferencesStorage = UserDefaults.standard) {
     self.storage = storage
@@ -97,6 +108,7 @@ final class AppPreferences: ObservableObject {
     watermarkEnabled = storage.object(forKey: "watermarkEnabled") as? Bool ?? false
     watermarkText = String((storage.object(forKey: "watermarkText") as? String ?? "")
       .prefix(TextWatermark.characterLimit))
+    smooth = storage.object(forKey: "smoothMode") as? Bool ?? false
   }
 
   func resetAll() {
@@ -106,11 +118,12 @@ final class AppPreferences: ObservableObject {
     revealAfterExport = true
     watermarkEnabled = false
     watermarkText = ""
+    smooth = false
   }
 
   var snapshot: ExportSettings {
     ExportSettings(directory: directory, quality: quality, playSounds: playSounds,
                    revealAfterExport: revealAfterExport, watermarkEnabled: watermarkEnabled,
-                   watermarkText: watermarkText)
+                   watermarkText: watermarkText, smooth: smooth)
   }
 }

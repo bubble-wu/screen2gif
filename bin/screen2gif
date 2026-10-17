@@ -1,7 +1,7 @@
 #!/bin/sh
 ':' //; command -v node >/dev/null 2>&1 || { echo '✗ 需要 Node.js >= 18。安装：brew install node' >&2; exit 127; }
 ':' //; exec node "$0" "$@"
-import { mkdtemp, rm, readdir, stat, copyFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, stat, copyFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, basename, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -9,10 +9,11 @@ import {
   ffmpeg, ffprobe, probe, detectCrop, normalizeCrop, extractKeyframes,
   applyFrameCap, applyFrameRate, computeDelays, buildConcatList, encodeGif, SENSITIVITY,
 } from '../lib/video.mjs';
+import { renderSmooth } from '../lib/smooth.mjs';
 import { record, frontWindowRegion, checkPermission } from '../lib/record.mjs';
 import { ensureFfmpeg, binWorks, responsibleAppName, openScreenCaptureSettings } from '../lib/deps.mjs';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 const HELP = `screen2gif ${VERSION} — 录屏 → 关键帧 → 裁剪 → GIF
 
@@ -26,6 +27,13 @@ const HELP = `screen2gif ${VERSION} — 录屏 → 关键帧 → 裁剪 → GIF
                           时间戳文件名 (默认 ./s2g-<时间戳>.gif)
   -w, --width <px>        输出宽度，0 = 不缩放 (默认 900)
       --no-palette        跳过调色板两遍编码 (更快，体积更大)
+
+平滑模式 (Beta，Screen Studio 风格，仅 convert):
+      --smooth            满帧率 + 变焦跟光标 + 渐变衬底 + 渲染光标；
+                          同时产出同名 .mp4。体积比关键帧模式大很多。
+                          App 里在菜单栏/设置中以 Beta 开关启用（默认关）
+      --track <json>      光标轨迹 {points:[{t,x,y}], clicks:[t]}，源像素坐标；
+                          --smooth 必填（录制端埋点接入前需自行提供）
 
 关键帧:
       --fps <n>           播放帧率上限；抽样保留最终状态 (默认 10)
@@ -72,6 +80,7 @@ function parseArgs(argv) {
     clicks: false, display: null, interactive: false, countdown: 3, silent: false,
     then: null, readyFile: null, json: false,
     keepMov: false, keepFrames: false, watermarkOverlay: null,
+    smooth: false, track: null,
     verbose: false, quiet: false,
   };
   const num = (flag, v) => {
@@ -131,6 +140,8 @@ function parseArgs(argv) {
       case '--display': o.display = Math.round(num(a, next())); break;
       case '--keep-mov': o.keepMov = true; break;
       case '--keep-frames': o.keepFrames = true; break;
+      case '--smooth': o.smooth = true; break;
+      case '--track': o.track = resolve(next()); break;
       case '--verbose': o.verbose = true; break;
       case '-q': case '--quiet': o.quiet = true; break;
       case '--json': o.json = true; break;
@@ -212,6 +223,23 @@ async function convert(input, opts) {
   const pattern = '%05d.png';
   const minInterval = 1 / opts.fps;
   try {
+    if (opts.smooth) {
+      if (!opts.track) fail('--smooth 需要 --track 提供光标轨迹 JSON');
+      const track = JSON.parse(await readFile(opts.track, 'utf8'));
+      if (!Array.isArray(track.points) || !track.points.length) fail('--track 的 points 不能为空');
+      log('  平滑模式 满帧率 + 变焦跟光标');
+      const res = await renderSmooth({
+        input, out: opts.out, track, work,
+        fps: 30, outFps: 15, width: opts.width,
+        quiet: opts.quiet, verbose: opts.verbose, label: '平滑渲染',
+      });
+      log(`  画布 ${res.canvas.w}x${res.canvas.h}  MP4 ${basename(res.mp4)}`);
+      const encoded = await probe(opts.out);
+      return {
+        frames: encoded.nbFrames, keyframes: null, gifDuration: encoded.duration,
+        crop: null, mp4: res.mp4,
+      };
+    }
     const crop = await resolveCrop(input, src, opts, work, pattern, log);
     const outWidth = opts.width > 0 ? Math.min(opts.width, crop ? crop.w : src.width) : 0;
 
@@ -370,6 +398,9 @@ async function main() {
 
   if ((opts.then || opts.readyFile) && opts.cmd !== 'record') {
     fail('--then / --ready-file 只在 record 时有效');
+  }
+  if (opts.smooth && opts.cmd !== 'convert') {
+    fail('--smooth 目前只支持 convert（录制端光标埋点接入后再开放 record）');
   }
   if (opts.cmd === 'convert') {
     if (!opts.input) fail('convert 需要一个输入视频文件');

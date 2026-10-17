@@ -19,6 +19,7 @@ final class Model: ObservableObject {
   @Published private(set) var installing = false
 
   private let recorder = Recorder()
+  private let cursorLogger = CursorLogger()
   // 圈选已经表达了取景意图，转码时跳过 auto 裁剪，所见即所得
   private var regionPicked = false
   private var recordingSettings = AppPreferences.shared.snapshot
@@ -119,12 +120,13 @@ final class Model: ObservableObject {
   }
 
   func startFullscreen() {
-    guard phase == .idle else { return }
+    // Converting runs in a background process; it must not block a new take.
+    guard phase == .idle || phase == .converting else { return }
     start(region: nil)
   }
 
   func startRegion() {
-    guard phase == .idle else { return }
+    guard phase == .idle || phase == .converting else { return }
     phase = .picking
     RegionPicker.pick { [weak self] rect in
       DispatchQueue.main.async {
@@ -183,8 +185,14 @@ final class Model: ObservableObject {
     let excludedIDs = overlayWindows.map(\.windowNumber)
     startupTask = Task { @MainActor in
       do {
-        try await recorder.start(region: region, to: mov, excluding: excludedIDs)
+        try await recorder.start(region: region, to: mov, excluding: excludedIDs,
+                                 smooth: recordingSettings.smooth)
         let startedAt = Date()
+        // Smooth mode renders its own cursor from this track; start sampling
+        // only once the writer is actually recording so t=0 lines up.
+        if recordingSettings.smooth, let geo = recorder.lastGeometry {
+          cursorLogger.start(region: geo.region, scale: geo.scale)
+        }
         // Both the writer and focus animation must be ready before the cue.
         try await captureWithDeadline(seconds: 2) { try await focused.value() }
         guard !Task.isCancelled, activeID == id, phase == .starting else { return }
@@ -210,19 +218,42 @@ final class Model: ObservableObject {
     statusLine = "转码中…"
     dbg("recording finished: \(mov.path)")
     let settings = recordingSettings
-    Converter.convert(mov: mov, regionPicked: regionPicked, settings: settings) { [weak self] result in
+    var trackURL: URL? = nil
+    if settings.smooth {
+      let track = cursorLogger.stop()
+      let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("s2g-track-\(UUID().uuidString).json")
+      do {
+        try cursorLogger.write(track, to: url)
+        trackURL = url
+      } catch {
+        self.fail(error)
+        return
+      }
+    }
+    Converter.convert(mov: mov, regionPicked: regionPicked, settings: settings, trackURL: trackURL) { [weak self] result in
       DispatchQueue.main.async {
-        guard let self, self.activeID == id else { return }
+        guard let self else { return }
+        if let trackURL { try? FileManager.default.removeItem(at: trackURL) }
+        // A newer session may own the UI by now; only touch phase/status when
+        // this export is still the current one, and never reveal Finder over
+        // an in-progress recording.
+        let current = self.activeID == id
         switch result {
         case .success(let gif):
           dbg("converted: \(gif.path)")
           try? FileManager.default.removeItem(at: mov)
-          self.activeID = nil
-          self.phase = .idle
-          self.statusLine = "已保存 \(gif.lastPathComponent)"
-          if settings.revealAfterExport { NSWorkspace.shared.activateFileViewerSelecting([gif]) }
+          if current {
+            self.activeID = nil
+            self.phase = .idle
+            self.statusLine = "已保存 \(gif.lastPathComponent)"
+          }
+          if settings.revealAfterExport && self.phase != .recording && self.phase != .starting {
+            NSWorkspace.shared.activateFileViewerSelecting([gif])
+          }
         case .failure(let error):
-          self.fail(error)
+          if current { self.fail(error) }
+          else { dbg("stale export failed: \(error.localizedDescription)") }
         }
       }
     }
@@ -231,6 +262,7 @@ final class Model: ObservableObject {
   private func fail(_ error: Error) {
     dbg("fail: \(error.localizedDescription)")
     activeID = nil
+    cursorLogger.stop()
     startupTask?.cancel()
     startupTask = nil
     recorder.abort()
@@ -300,6 +332,9 @@ struct MenuContent: View {
       Divider()
       Button("录制全屏\(hint(.fullscreen))") { model.startFullscreen() }
       Button("框选区域录制…\(hint(.region))") { model.startRegion() }
+      Toggle("平滑模式（Beta）", isOn: Binding(
+        get: { AppPreferences.shared.smooth },
+        set: { AppPreferences.shared.smooth = $0 }))
       Divider()
       Button("打开 GIF 存储目录") { OutputDirectory.open() }
       Button("设置…") { SettingsWindowController.shared.open() }
@@ -373,6 +408,10 @@ struct Screen2GifApp: App {
       Self.runSelfTest(seconds: seconds, region: Self.selfTestRect())
       exit(0)
     }
+    if let seconds = Self.smoothTestSeconds() {
+      Self.runSmoothTest(seconds: seconds)
+      exit(0)
+    }
     if let rect = Self.focusTestRect() {
       Self.runFocusTest(rect: rect)
       exit(0)
@@ -383,8 +422,13 @@ struct Screen2GifApp: App {
     MenuBarExtra {
       MenuContent().environmentObject(model)
     } label: {
-      Image(nsImage: CaptureIcon.menuBar(recording: model.phase == .recording))
-        .accessibilityLabel("screen2gif")
+      // The status must be readable without opening the menu, otherwise a
+      // long export looks like a frozen app.
+      HStack(spacing: 4) {
+        Image(nsImage: CaptureIcon.menuBar(recording: model.phase == .recording))
+        if model.phase == .converting { Text("转码中…").font(.caption2) }
+      }
+      .accessibilityLabel("screen2gif")
     }
   }
 
@@ -426,6 +470,69 @@ struct Screen2GifApp: App {
     let parts = args[i + 1].split(separator: ",").compactMap { Double($0) }
     guard parts.count == 4 else { return nil }
     return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+  }
+
+  // --smooth-test <秒>：无 UI 录一段 smooth（含光标埋点）并转码到输出目录，
+  // 供 agent/脚本在无人值守时端到端验证平滑管线
+  private static func smoothTestSeconds() -> Double? {
+    let args = CommandLine.arguments
+    guard let i = args.firstIndex(of: "--smooth-test"), i + 1 < args.count else { return nil }
+    return Double(args[i + 1])
+  }
+
+  private static func runSmoothTest(seconds: Double) {
+    var finished = false
+    var exitStatus: Int32 = 1
+    let recorder = Recorder()
+    let logger = CursorLogger()
+    let mov = FileManager.default.temporaryDirectory
+      .appendingPathComponent("s2g-smoothtest-\(UUID().uuidString).mov")
+    recorder.onFinished = { movURL in
+      let track = logger.stop()
+      let trackURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("s2g-track-\(UUID().uuidString).json")
+      let prefs = AppPreferences.shared
+      let settings = ExportSettings(
+        directory: prefs.directory, quality: prefs.quality,
+        playSounds: false, revealAfterExport: false,
+        watermarkEnabled: false, watermarkText: "", smooth: true)
+      do {
+        try logger.write(track, to: trackURL)
+        Converter.convert(mov: movURL, regionPicked: false, settings: settings, trackURL: trackURL) { result in
+          switch result {
+          case .success(let gif):
+            print("GIF \(gif.path)")
+            print("MP4 \(gif.deletingPathExtension().appendingPathExtension("mp4").path)")
+            exitStatus = 0
+          case .failure(let error):
+            dbg("convert ERROR: \(error.localizedDescription)")
+          }
+          finished = true
+        }
+      } catch {
+        dbg("track ERROR: \(error.localizedDescription)")
+        finished = true
+      }
+    }
+    recorder.onFailed = { error in
+      dbg("record ERROR: \(error.localizedDescription)")
+      finished = true
+    }
+    Task { @MainActor in
+      do {
+        try await recorder.start(region: nil, to: mov, smooth: true)
+        if let geo = recorder.lastGeometry { logger.start(region: geo.region, scale: geo.scale) }
+        dbg("smooth-recording \(seconds)s")
+        try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+        recorder.stop()
+      } catch {
+        recorder.abort()
+        dbg("ERROR: \(error.localizedDescription)")
+        finished = true
+      }
+    }
+    while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    exit(exitStatus)
   }
 
   private static func runSelfTest(seconds: Double, region: CGRect?) {

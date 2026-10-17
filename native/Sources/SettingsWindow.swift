@@ -299,6 +299,10 @@ struct AppSettingsView: View {
           .padding(.horizontal, 14).padding(.bottom, 11)
       }
       SettingsDivider()
+      switchRow("平滑模式（Screen Studio 风格 · Beta）",
+                detail: "满帧率 + 变焦跟光标 + 渐变衬底 + 渲染光标；体积比关键帧模式大很多。默认关闭",
+                value: $preferences.smooth)
+      SettingsDivider()
       switchRow("开始和结束时播放提示音", detail: "录制开始与结束时给出声音反馈", value: $preferences.playSounds)
     }
   }
