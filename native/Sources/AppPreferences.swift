@@ -96,6 +96,13 @@ final class AppPreferences: ObservableObject {
   @Published var smooth: Bool {
     didSet { storage.set(smooth, forKey: "smoothMode") }
   }
+  /// 0 = follow the primary/first screen. Any other value is a CGDirectDisplayID
+  /// chosen from the menu; a missing display falls back at resolve time.
+  @Published var captureDisplayID: UInt32 {
+    didSet { storage.set(Int(captureDisplayID), forKey: Self.captureDisplayKey) }
+  }
+
+  private static let captureDisplayKey = "captureDisplayID"
 
   init(storage: PreferencesStorage = UserDefaults.standard) {
     self.storage = storage
@@ -109,6 +116,11 @@ final class AppPreferences: ObservableObject {
     watermarkText = String((storage.object(forKey: "watermarkText") as? String ?? "")
       .prefix(TextWatermark.characterLimit))
     smooth = storage.object(forKey: "smoothMode") as? Bool ?? false
+    if let raw = storage.object(forKey: Self.captureDisplayKey) as? Int, raw > 0, raw <= Int(UInt32.max) {
+      captureDisplayID = UInt32(raw)
+    } else {
+      captureDisplayID = 0
+    }
   }
 
   func resetAll() {
@@ -119,6 +131,7 @@ final class AppPreferences: ObservableObject {
     watermarkEnabled = false
     watermarkText = ""
     smooth = false
+    captureDisplayID = 0
   }
 
   var snapshot: ExportSettings {

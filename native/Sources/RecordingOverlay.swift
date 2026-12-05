@@ -8,7 +8,7 @@ import SwiftUI
 // 位置规则：
 //   框选 → 选区正上方（选区外的画面，天然不入镜）；
 //          选区贴着屏幕顶时放进选区顶部内侧，靠采集过滤剔除，不入镜。
-//   全屏 → 主屏顶部菜单栏下方，整屏都在录，必须靠采集过滤剔除。
+//   全屏 → 所选屏幕顶部（主屏则在菜单栏下方），整屏都在录，必须靠采集过滤剔除。
 // 状态条可点击但不抢焦点（nonactivating panel + 永不成为 key window），
 // 点「停止」不会把被演示的应用晃出去。
 // 必须在主线程调用（Model 是 @MainActor）。
@@ -20,21 +20,22 @@ enum RecordingOverlay {
     /// 返回所有 overlay 窗口：Recorder 拿去从采集里剔除（excludingWindows）。
     /// onFocused：框选对焦动画完成（画面清晰 = 录制开始）时回调，用于播放提示音。
     @discardableResult
-    static func show(region: CGRect?, onStop: @escaping () -> Void, onFocused: @escaping () -> Void) -> [NSWindow] {
+    static func show(region: CGRect?, screen: NSScreen? = nil, onStop: @escaping () -> Void, onFocused: @escaping () -> Void) -> [NSWindow] {
         hide()
         var windows: [NSWindow] = []
+        let screens = NSScreen.screens
+        let preferred = screen.map(CaptureDisplays.displayID(of:)) ?? 0
+        // 所选屏幕已断开时 resolve 退回主屏，不用悬空的 NSScreen。
+        let target = CaptureDisplays.resolve(preferredID: preferred, screens: screens)
+        let primaryHeight = DisplayGeometry.primaryHeight(screens: screens, fallback: target?.frame.height ?? 0)
 
         var pickedRegion: CGRect?
         var pickedBorderView: BorderView?
-        if let region, let screen = NSScreen.screens.first {
+        if let region {
             // 28pt 余量：除了角标本身，还要容纳对焦动画的外扩起点（22pt）
             let side: CGFloat = 28
-            // region 是 CG 坐标（左上原点），NSWindow 要 AppKit 全局坐标（左下原点）
-            let frame = NSRect(
-                x: region.minX - side,
-                y: screen.frame.maxY - region.maxY - side,
-                width: region.width + side * 2,
-                height: region.height + side * 2)
+            // region 是全局 CG（主屏左上原点）。primaryHeight 只用来换算坐标系。
+            let frame = DisplayGeometry.appKitRect(globalCG: region, primaryHeight: primaryHeight, pad: side)
             let w = OverlayWindow(
                 contentRect: frame, styleMask: .borderless,
                 backing: .buffered, defer: false)
@@ -70,27 +71,12 @@ enum RecordingOverlay {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = host
 
-        let screenFrame = NSScreen.screens.first?.frame ?? .zero
-        let x: CGFloat
-        let y: CGFloat  // AppKit 坐标（左下原点）
-        if let region {
-            // 水平：居中于选区，但不越出屏幕
-            let half = size.width / 2
-            let centerX = min(max(region.midX, half + 8), screenFrame.maxX - half - 8)
-            x = centerX - half
-            if region.minY >= size.height + 12 {
-                // 选区上方有空间：条底贴选区顶上方 8pt（选区外，不入镜）
-                y = screenFrame.maxY - region.minY + 8
-            } else {
-                // 贴屏幕顶：放进选区顶部内侧 8pt，靠采集过滤不入镜
-                y = screenFrame.maxY - region.minY - size.height - 8
-            }
-        } else {
-            // 全屏：主屏顶部、菜单栏下方
-            x = screenFrame.midX - size.width / 2
-            y = screenFrame.maxY - size.height - 45
-        }
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        let origin = DisplayGeometry.statusBarOrigin(
+            region: region,
+            screenFrame: target?.frame ?? .zero,
+            primaryHeight: primaryHeight,
+            barSize: size)
+        panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
         barPanel = panel
         windows.append(panel)
@@ -101,8 +87,9 @@ enum RecordingOverlay {
         // 状态条会被移入选区内，不排除就会冻进虚化背景约 0.4 秒）。
         if let region = pickedRegion, let borderView = pickedBorderView {
             let excluded = windows
+            let preferredID = target.map(CaptureDisplays.displayID(of:))
             Task { @MainActor in
-                let snap = await Self.captureRegion(region, excluding: excluded)
+                let snap = await Self.captureRegion(region, excluding: excluded, preferredID: preferredID)
                 borderView.beginFocus(snapshot: snap, onFocused: onFocused)
             }
             // 抓图卡死时的兜底：到点强制开场（只有角标收拢，无虚化）
@@ -126,19 +113,20 @@ enum RecordingOverlay {
         barPanel = nil
     }
 
-    /// 抓取选区当前画面（CG 坐标，主屏）。失败返回 nil，调用方跳过虚化开场。
+    /// 抓取选区当前画面（全局 CG 坐标）。失败返回 nil，调用方跳过虚化开场。
     /// CGWindowListCreateImage / CGDisplayCreateImage 在 macOS 26 SDK 均
     /// unavailable，只能走 SCScreenshotManager（异步）。
+    /// 选区落在哪块屏幕就抓哪块；屏幕已断开时退回首选 id，再退回主屏。
     @MainActor
-    private static func captureRegion(_ region: CGRect, excluding excluded: [NSWindow]) async -> CGImage? {
-        guard let screen = NSScreen.screens.first else { return nil }
-        let rect = region.intersection(CGRect(origin: .zero, size: screen.frame.size))
-        guard !rect.isNull, rect.width > 8, rect.height > 8 else { return nil }
+    private static func captureRegion(_ region: CGRect, excluding excluded: [NSWindow], preferredID: CGDirectDisplayID?) async -> CGImage? {
         do {
             let content = try await SCShareableContent.current
-            let display = content.displays.first { $0.frame.origin == .zero }
-                ?? content.displays.first
-            guard let display else { return nil }
+            let refs = content.displays.map { DisplayRef(id: $0.displayID, frame: $0.frame) }
+            guard let chosen = DisplayMatching.pick(displays: refs, preferredID: preferredID, region: region),
+                  let display = content.displays.first(where: { $0.displayID == chosen.id })
+            else { return nil }
+            let rect = region.intersection(display.frame)
+            guard !rect.isNull, rect.width > 8, rect.height > 8 else { return nil }
             // overlay 已上屏，不把自己排除就会把角标冻进快照
             let excludedSC = content.windows.filter { sc in
                 excluded.contains { $0.windowNumber == sc.windowID }

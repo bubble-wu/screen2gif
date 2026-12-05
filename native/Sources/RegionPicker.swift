@@ -1,16 +1,25 @@
 import AppKit
 
-// 全屏透明 overlay：拖拽框选录制区域，返回 CG 坐标（点，左上原点）。
-// Esc 或单击不拖拽 = 取消（返回 nil）。
+// 全屏透明 overlay：在所选屏幕上拖拽框选。回调收到全局 CG 坐标（主屏左上为原点，
+// y 向下），和 ScreenCaptureKit 的 display.frame 同一套。Esc 或单击不拖拽 = 取消。
+// screen 为 nil、或该屏幕已断开时，退回主屏；没有屏幕则回调 nil，不崩溃。
 enum RegionPicker {
   private static var activeWindow: NSWindow?
-  static func pick(completion: @escaping (CGRect?) -> Void) {
+  static func pick(on screen: NSScreen? = nil, completion: @escaping (CGRect?) -> Void) {
     DispatchQueue.main.async {
-      guard let screen = NSScreen.screens.first else {
+      let screens = NSScreen.screens
+      let preferred = screen.map(CaptureDisplays.displayID(of:)) ?? 0
+      guard let target = CaptureDisplays.resolve(preferredID: preferred, screens: screens) else {
         completion(nil)
         return
       }
-      let window = makeWindow(frame: screen.frame, completion: completion)
+      let screenFrame = target.frame
+      let primaryHeight = DisplayGeometry.primaryHeight(screens: screens, fallback: screenFrame.height)
+      let window = makeWindow(frame: screenFrame) { local in
+        guard let local else { completion(nil); return }
+        completion(DisplayGeometry.globalCG(
+          localTopLeft: local, screenFrame: screenFrame, primaryHeight: primaryHeight))
+      }
       window.makeKeyAndOrderFront(nil)
       window.makeFirstResponder(window.contentView)
       NSApp.activate(ignoringOtherApps: true)

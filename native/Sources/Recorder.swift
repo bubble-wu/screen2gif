@@ -44,7 +44,7 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
   var onFailed: ((Error) -> Void)?
 
   func start(region: CGRect?, to url: URL, excluding excludedWindowIDs: [Int] = [],
-             smooth: Bool = false) async throws {
+             smooth: Bool = false, displayID: CGDirectDisplayID? = nil) async throws {
     abort()
     let run = Run(id: lifecycle.begin(), url: url)
     current = run
@@ -55,9 +55,12 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
       } catch { throw RecorderError.queryContentFailed(error) }
       try requireCurrent(run)
       guard !content.displays.isEmpty else { throw RecorderError.noDisplay }
-      let display = (region.flatMap { r in
-        content.displays.first { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) }
-      } ?? content.displays.first { $0.frame.origin == .zero }) ?? content.displays[0]
+      // 框选命中所在屏幕；否则用菜单选中的 displayID。该屏幕已断开时退回
+      // CG 主屏（原点为零），再退回列表第一块，不因悬空 id 崩溃。
+      let refs = content.displays.map { DisplayRef(id: $0.displayID, frame: $0.frame) }
+      guard let chosen = DisplayMatching.pick(displays: refs, preferredID: displayID, region: region),
+            let display = content.displays.first(where: { $0.displayID == chosen.id })
+      else { throw RecorderError.noDisplay }
       let scale = CGDisplayCopyDisplayMode(display.displayID).map {
         CGFloat($0.pixelWidth) / display.frame.width
       } ?? CGFloat(display.width) / display.frame.width

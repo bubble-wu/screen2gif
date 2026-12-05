@@ -376,6 +376,137 @@ struct RegressionTests {
         expect(login.status == status && service.registrationCount == 0)
       }
     }
+    check("display selection labels screens and falls back to the primary") {
+      let infos = [
+        CaptureScreenInfo(id: 1, name: "Built-in", points: CGSize(width: 1512, height: 982)),
+        CaptureScreenInfo(id: 7, name: "DELL", points: CGSize(width: 1920, height: 1080)),
+        CaptureScreenInfo(id: 8, name: "DELL", points: CGSize(width: 1920, height: 1080)),
+      ]
+      let selected = CaptureDisplays.list(infos: infos, preferredID: 8)
+      expect(selected[0].menuLabel == "主屏 · Built-in · 1512×982" && selected[0].menuTitle == "主屏")
+      expect(!selected[0].isSelected && selected[0].isPrimary)
+      expect(selected[1].menuLabel == "DELL · 1920×1080 · 1" && !selected[1].isSelected)
+      expect(selected[2].menuLabel == "DELL · 1920×1080 · 2" && selected[2].isSelected)
+      expect(selected[2].menuTitle == "DELL")
+      let fallback = CaptureDisplays.list(infos: infos, preferredID: 99)
+      expect(fallback[0].isSelected && !fallback[2].isSelected)
+      expect(CaptureDisplays.list(infos: infos, preferredID: 0)[0].isSelected)
+      expect(CaptureDisplays.resolvedIndex(infos: [], preferredID: 8) == nil)
+      let blank = CaptureDisplays.list(
+        infos: [CaptureScreenInfo(id: 3, name: "  ", points: CGSize(width: 800.2, height: 599.6))],
+        preferredID: 0)
+      expect(blank[0].menuLabel == "主屏 · 显示器 · 800×600")
+
+      let primary = DisplayRef(id: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+      let upper = DisplayRef(id: 5, frame: CGRect(x: 0, y: -1080, width: 1920, height: 1080))
+      let displays = [upper, primary]
+      expect(DisplayMatching.pick(displays: displays, preferredID: nil, region: nil)?.id == 1)
+      expect(DisplayMatching.pick(displays: displays, preferredID: 0, region: nil)?.id == 1)
+      expect(DisplayMatching.pick(displays: displays, preferredID: 5, region: nil)?.id == 5)
+      expect(DisplayMatching.pick(displays: displays, preferredID: 42, region: nil)?.id == 1)
+      let onUpper = CGRect(x: 100, y: -1000, width: 200, height: 100)
+      expect(DisplayMatching.pick(displays: displays, preferredID: 1, region: onUpper)?.id == 5)
+      let outside = CGRect(x: 9000, y: 9000, width: 10, height: 10)
+      expect(DisplayMatching.pick(displays: displays, preferredID: 5, region: outside)?.id == 5)
+      expect(DisplayMatching.pick(displays: [], preferredID: 5, region: onUpper) == nil)
+    }
+
+    check("region geometry uses the selected screen and keeps the primary placement") {
+      let local = CGRect(x: 12, y: 34, width: 56, height: 78)
+      let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+      let global = DisplayGeometry.globalCG(localTopLeft: local, screenFrame: primary, primaryHeight: 900)
+      expect(global == local, "primary-screen local coordinates stay global CG")
+      let border = DisplayGeometry.appKitRect(globalCG: global, primaryHeight: 900, pad: 28)
+      expect(border == CGRect(x: 12 - 28, y: 900 - (34 + 78) - 28, width: 56 + 56, height: 78 + 56))
+      let bar = CGSize(width: 220, height: 32)
+      let full = DisplayGeometry.statusBarOrigin(region: nil, screenFrame: primary, primaryHeight: 900, barSize: bar)
+      expect(full == CGPoint(x: 720 - 110, y: 900 - 32 - 45))
+      let region = CGRect(x: 100, y: 80, width: 400, height: 300)
+      let above = DisplayGeometry.statusBarOrigin(region: region, screenFrame: primary, primaryHeight: 900, barSize: bar)
+      expect(above == CGPoint(x: 190, y: 828))
+      let flush = DisplayGeometry.statusBarOrigin(
+        region: CGRect(x: 100, y: 4, width: 400, height: 300),
+        screenFrame: primary, primaryHeight: 900, barSize: bar)
+      expect(flush.y == 856)
+
+      // Secondary screen, bottom-aligned and shorter than the primary: local (40, 10) → CG y 310.
+      let side = CGRect(x: 1440, y: 0, width: 800, height: 600)
+      let sideLocal = CGRect(x: 40, y: 10, width: 200, height: 100)
+      let sideGlobal = DisplayGeometry.globalCG(localTopLeft: sideLocal, screenFrame: side, primaryHeight: 900)
+      expect(sideGlobal == CGRect(x: 1480, y: 310, width: 200, height: 100))
+      let sideBar = DisplayGeometry.statusBarOrigin(region: sideGlobal, screenFrame: side, primaryHeight: 900, barSize: bar)
+      // 10pt from the top is inside the selection, so the bar sits under that edge.
+      expect(sideBar.y == 550)
+      expect(sideBar.x == 1480 + 100 - 110)
+
+      // Screen above the primary: AppKit frame (0, 900, 1440, 900), CG top at -900.
+      let aboveScreen = CGRect(x: 0, y: 900, width: 1440, height: 900)
+      let aboveGlobal = DisplayGeometry.globalCG(
+        localTopLeft: CGRect(x: 10, y: 20, width: 100, height: 50),
+        screenFrame: aboveScreen, primaryHeight: 900)
+      expect(aboveGlobal == CGRect(x: 10, y: -880, width: 100, height: 50))
+      let aboveFull = DisplayGeometry.statusBarOrigin(region: nil, screenFrame: aboveScreen, primaryHeight: 900, barSize: bar)
+      expect(aboveFull == CGPoint(x: 720 - 110, y: 1800 - 32 - 45))
+    }
+
+    check("capture display preference persists and defaults to the primary") {
+      let storage = MemoryPreferences()
+      let fresh = AppPreferences(storage: storage)
+      expect(fresh.captureDisplayID == 0 && storage.values["captureDisplayID"] == nil)
+      fresh.captureDisplayID = 42
+      expect(AppPreferences(storage: storage).captureDisplayID == 42)
+      fresh.resetAll()
+      expect(AppPreferences(storage: storage).captureDisplayID == 0)
+      storage.values["captureDisplayID"] = -3
+      expect(AppPreferences(storage: storage).captureDisplayID == 0)
+      storage.values["captureDisplayID"] = "nope"
+      expect(AppPreferences(storage: storage).captureDisplayID == 0)
+    }
+
+    check("conversion watchdog scales with duration and smooth mode") {
+      let source = URL(fileURLWithPath: "/tmp/in.mov")
+      let destination = URL(fileURLWithPath: "/tmp/out.gif")
+      let track = URL(fileURLWithPath: "/tmp/track.json")
+      let plain = ExportSettings(directory: destination.deletingLastPathComponent(),
+        quality: .balanced, playSounds: true, revealAfterExport: true)
+        .arguments(input: source, output: destination, regionPicked: false)
+      let smooth = ExportSettings(directory: destination.deletingLastPathComponent(),
+        quality: .balanced, playSounds: true, revealAfterExport: true, smooth: true)
+        .smoothArguments(input: source, output: destination, track: track)
+      expect(!plain.contains("--smooth") && smooth.contains("--smooth"))
+      let floor = Converter.watchdogFloorSeconds
+      let ceiling = Converter.watchdogCeilingSeconds
+      expect(Converter.watchdogTimeout(duration: nil, fileBytes: nil, arguments: plain) == floor)
+      expect(Converter.watchdogTimeout(duration: 0, fileBytes: nil, arguments: plain) == floor)
+      expect(Converter.watchdogTimeout(duration: .infinity, fileBytes: nil, arguments: smooth) == floor)
+      let shortPlain = Converter.watchdogTimeout(duration: 10, fileBytes: nil, arguments: plain)
+      let shortSmooth = Converter.watchdogTimeout(duration: 10, fileBytes: 50_000_000, arguments: smooth)
+      expect(shortPlain == floor + Converter.watchdogPlainRate * 10)
+      expect(shortSmooth == floor + Converter.watchdogSmoothRate * 10)
+      expect(shortSmooth > shortPlain)
+      let tenMinutes = Converter.watchdogTimeout(duration: 600, fileBytes: nil, arguments: smooth)
+      expect(tenMinutes > 600 && tenMinutes == floor + Converter.watchdogSmoothRate * 600)
+      let fromSize = Converter.watchdogTimeout(duration: nil, fileBytes: Converter.watchdogBytesPerSecond * 100, arguments: plain)
+      expect(fromSize == floor + Converter.watchdogPlainRate * 100)
+      expect(Converter.resolvedInputSeconds(duration: .nan, fileBytes: Converter.watchdogBytesPerSecond) == 1)
+      let huge = Converter.watchdogTimeout(duration: 100_000, fileBytes: nil, arguments: smooth)
+      expect(huge == ceiling)
+      expect(floor >= 180 && ceiling >= 24 * 60 * 60)
+    }
+
+    _ = NSApplication.shared
+    check("connected screens default to the primary display") {
+      let screens = NSScreen.screens
+      if screens.isEmpty { return }
+      let list = CaptureDisplays.list(screens: screens, preferredID: 0)
+      expect(list.first?.isPrimary == true && list.first?.isSelected == true)
+      expect(list.first?.menuLabel.hasPrefix("主屏 · ") == true)
+      expect(list.filter(\.isSelected).count == 1)
+      expect(list.allSatisfy { $0.menuLabel.contains("×") })
+      expect(CaptureDisplays.resolve(preferredID: 0, screens: screens) === screens[0])
+      expect(CaptureDisplays.resolve(preferredID: UInt32.max, screens: screens) === screens[0])
+    }
+
     print("\(passed) native regression checks passed")
   }
 }

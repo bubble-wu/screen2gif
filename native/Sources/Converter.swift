@@ -8,8 +8,40 @@ enum Converter {
       .appendingPathComponent("cli/bin/screen2gif")
   }
 
+  /// Conversion watchdog. A fixed 10 minute cap kills long recordings
+  /// (smooth mode especially); this budget grows with the input and still
+  /// dies if ffmpeg wedges.
+  ///
+  /// budget = clamp(floor + rate × duration, floor, ceiling)
+  ///   floor = 180 s, ceiling = 48 h
+  ///   rate  = 20 when argv contains "--smooth", otherwise 4
+  /// duration is the recording length when the caller knows it. Otherwise
+  /// estimate seconds as fileBytes / 256 KiB (about 2 Mbit/s, deliberately
+  /// low, so a large file gets a long budget). Neither → floor only.
+  static let watchdogFloorSeconds: TimeInterval = 180
+  static let watchdogCeilingSeconds: TimeInterval = 48 * 60 * 60
+  static let watchdogPlainRate: TimeInterval = 4
+  static let watchdogSmoothRate: TimeInterval = 20
+  static let watchdogBytesPerSecond: Int64 = 256 * 1024
+
+  static func watchdogTimeout(duration: TimeInterval?, fileBytes: Int64?, arguments: [String]) -> TimeInterval {
+    let rate = arguments.contains("--smooth") ? watchdogSmoothRate : watchdogPlainRate
+    let seconds = resolvedInputSeconds(duration: duration, fileBytes: fileBytes)
+    let budget = watchdogFloorSeconds + rate * seconds
+    return min(watchdogCeilingSeconds, max(watchdogFloorSeconds, budget))
+  }
+
+  static func resolvedInputSeconds(duration: TimeInterval?, fileBytes: Int64?) -> TimeInterval {
+    if let duration, duration.isFinite, duration > 0 { return duration }
+    if let fileBytes, fileBytes > 0 {
+      return TimeInterval(fileBytes) / TimeInterval(watchdogBytesPerSecond)
+    }
+    return 0
+  }
+
   static func convert(mov: URL, regionPicked: Bool, settings: ExportSettings,
                       trackURL: URL? = nil,
+                      inputDuration: TimeInterval? = nil,
                       completion: @escaping (Result<URL, Error>) -> Void) {
     let stampFormatter = DateFormatter()
     stampFormatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -56,11 +88,15 @@ enum Converter {
     // stderr 量很小（< 64KB 管道缓冲），进程退出后一次读完即可，无死锁风险。
     let errPipe = Pipe()
     process.standardError = errPipe
-    // 看门狗：CLI/ffmpeg 卡死时强杀并走失败路径，GUI 不至于永远停在「转码中…」
+    // 看门狗：CLI/ffmpeg 卡死时强杀并走失败路径，GUI 不至于永远停在「转码中…」。
+    // 超时见 watchdogTimeout：随片长和是否 --smooth 伸缩，上下有界。
     let watchdog = DispatchWorkItem {
       if process.isRunning { process.terminate() }
     }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 600, execute: watchdog)
+    let timeout = watchdogTimeout(
+      duration: inputDuration, fileBytes: fileByteCount(mov), arguments: process.arguments ?? [])
+    dbg("convert watchdog \(Int(timeout.rounded()))s")
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
     process.terminationHandler = { proc in
       watchdog.cancel()
       if let watermarkURL { try? FileManager.default.removeItem(at: watermarkURL) }
@@ -115,6 +151,17 @@ enum Converter {
     ]
     dirs += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     return dirs.joined(separator: ":")
+  }
+
+  private static func fileByteCount(_ url: URL) -> Int64? {
+    guard let values = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let size = values[.size] else { return nil }
+    let bytes: Int64
+    if let number = size as? NSNumber { bytes = number.int64Value }
+    else if let int = size as? Int { bytes = Int64(int) }
+    else if let uint = size as? UInt64 { bytes = Int64(clamping: uint) }
+    else { return nil }
+    return bytes > 0 ? bytes : nil
   }
 
   private static func newestFirst(_ a: String, _ b: String) -> Bool {

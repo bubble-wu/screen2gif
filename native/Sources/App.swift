@@ -28,6 +28,11 @@ final class Model: ObservableObject {
   private var stopWatchdog: Task<Void, Never>?
   private var startupTask: Task<Void, Never>?
   private var activeID: UUID?
+  /// 采集真正开始的时刻，转码看门狗用它当片长，避免固定超时误杀长录制。
+  private var recordingStartedAt: Date?
+  /// 显示器热插拔时递增，菜单重新读取 NSScreen.screens。
+  @Published private(set) var screenEpoch = 0
+  private var screenObserver: NSObjectProtocol?
 
   init() {
     recorder.onFinished = { [weak self] mov in
@@ -65,6 +70,17 @@ final class Model: ObservableObject {
       }
     }
     missingDeps = Deps.missing()
+    screenObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor in self?.screenEpoch += 1 }
+    }
+  }
+
+  deinit {
+    if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
   }
 
   /// 菜单里的「安装缺失依赖」：跑 brew install（进度不透传，只留报错尾巴），
@@ -122,23 +138,29 @@ final class Model: ObservableObject {
   func startFullscreen() {
     // Converting runs in a background process; it must not block a new take.
     guard phase == .idle || phase == .converting else { return }
-    start(region: nil)
+    start(region: nil, screen: currentScreen())
   }
 
   func startRegion() {
     guard phase == .idle || phase == .converting else { return }
     phase = .picking
-    RegionPicker.pick { [weak self] rect in
+    let screen = currentScreen()
+    RegionPicker.pick(on: screen) { [weak self] rect in
       DispatchQueue.main.async {
         guard let self else { return }
         if let rect {
-          self.start(region: rect)
+          self.start(region: rect, screen: screen)
         } else {
           self.phase = .idle
           self.statusLine = "已取消框选"
         }
       }
     }
+  }
+
+  /// 菜单里选中的屏幕。偏好为 0 或该屏幕已不在时，回到主屏（screens.first）。
+  private func currentScreen() -> NSScreen? {
+    CaptureDisplays.resolve(preferredID: AppPreferences.shared.captureDisplayID)
   }
 
   func stop() {
@@ -158,7 +180,7 @@ final class Model: ObservableObject {
     recorder.stop()
     RecordingOverlay.hide()
     // 兜底：stopCapture 后 didFinish 正常百毫秒级就来，30 秒还没到就是会话卡死。
-    // 转码阶段不设超时——时长随录制时长增长，固定值会误杀长录制。
+    // 转码看门狗在 Converter，按片长和是否平滑模式伸缩，不在这里用固定值。
     let id = activeID
     stopWatchdog = Task { @MainActor in
       try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -167,7 +189,7 @@ final class Model: ObservableObject {
     }
   }
 
-  private func start(region: CGRect?) {
+  private func start(region: CGRect?, screen: NSScreen?) {
     let mov = FileManager.default.temporaryDirectory
       .appendingPathComponent("s2g-\(UUID().uuidString).mov")
     let id = UUID()
@@ -178,16 +200,21 @@ final class Model: ObservableObject {
     recordingSettings = AppPreferences.shared.snapshot
     let focused = CaptureResult<Void>()
     if region == nil { focused.resolve(.success(())) }
+    let resolved = CaptureDisplays.resolve(
+      preferredID: screen.map(CaptureDisplays.displayID(of:)) ?? 0)
+    let displayID = resolved.map(CaptureDisplays.displayID(of:)).flatMap { $0 == 0 ? nil : $0 }
     let overlayWindows = RecordingOverlay.show(
       region: region,
+      screen: resolved,
       onStop: { [weak self] in self?.stop() },
       onFocused: { focused.resolve(.success(())) })
     let excludedIDs = overlayWindows.map(\.windowNumber)
     startupTask = Task { @MainActor in
       do {
         try await recorder.start(region: region, to: mov, excluding: excludedIDs,
-                                 smooth: recordingSettings.smooth)
+                                 smooth: recordingSettings.smooth, displayID: displayID)
         let startedAt = Date()
+        recordingStartedAt = startedAt
         // Smooth mode renders its own cursor from this track; start sampling
         // only once the writer is actually recording so t=0 lines up.
         if recordingSettings.smooth, let geo = recorder.lastGeometry {
@@ -212,6 +239,8 @@ final class Model: ObservableObject {
     guard let id = activeID, phase == .recording || phase == .converting else { return }
     stopWatchdog?.cancel()
     stopWatchdog = nil
+    let inputDuration = recordingStartedAt.map { max(0, Date().timeIntervalSince($0)) }
+    recordingStartedAt = nil
     RecordingOverlay.hide()
     cue("Tink")
     phase = .converting
@@ -231,7 +260,7 @@ final class Model: ObservableObject {
         return
       }
     }
-    Converter.convert(mov: mov, regionPicked: regionPicked, settings: settings, trackURL: trackURL) { [weak self] result in
+    Converter.convert(mov: mov, regionPicked: regionPicked, settings: settings, trackURL: trackURL, inputDuration: inputDuration) { [weak self] result in
       DispatchQueue.main.async {
         guard let self else { return }
         if let trackURL { try? FileManager.default.removeItem(at: trackURL) }
@@ -262,6 +291,7 @@ final class Model: ObservableObject {
   private func fail(_ error: Error) {
     dbg("fail: \(error.localizedDescription)")
     activeID = nil
+    recordingStartedAt = nil
     cursorLogger.stop()
     startupTask?.cancel()
     startupTask = nil
@@ -307,11 +337,31 @@ final class Model: ObservableObject {
 struct MenuContent: View {
   @EnvironmentObject var model: Model
   @ObservedObject private var shortcuts = ShortcutStore.shared
+  @ObservedObject private var preferences = AppPreferences.shared
 
   /// 菜单里展示快捷键提示（如 "⌘⇧6"）；被禁用则不显示
   private func hint(_ action: HotKeyAction) -> String {
     guard let combo = shortcuts.combos[action] ?? nil else { return "" }
     return "  " + combo.label
+  }
+
+  /// 已连接显示器。默认主屏；选中项打勾。断开的屏幕不会出现，录制时退回主屏。
+  @ViewBuilder
+  private var displayMenu: some View {
+    let displays = CaptureDisplays.list(screens: NSScreen.screens, preferredID: preferences.captureDisplayID)
+    let title = displays.first { $0.isSelected }?.menuTitle ?? "主屏"
+    if displays.isEmpty {
+      Text("无可用显示器")
+    } else {
+      Menu("显示器：\(title)") {
+        ForEach(displays) { display in
+          Button(display.isSelected ? "✓ \(display.menuLabel)" : display.menuLabel) {
+            preferences.captureDisplayID = display.isPrimary ? 0 : display.displayID
+          }
+        }
+      }
+      .id(model.screenEpoch)
+    }
   }
 
   var body: some View {
@@ -332,6 +382,7 @@ struct MenuContent: View {
       Divider()
       Button("录制全屏\(hint(.fullscreen))") { model.startFullscreen() }
       Button("框选区域录制…\(hint(.region))") { model.startRegion() }
+      displayMenu
       Toggle("平滑模式（Beta）", isOn: Binding(
         get: { AppPreferences.shared.smooth },
         set: { AppPreferences.shared.smooth = $0 }))
@@ -341,7 +392,7 @@ struct MenuContent: View {
       Divider()
       Button("退出") { NSApplication.shared.terminate(nil) }
     case .picking:
-      Text("在屏幕上拖拽框选…（Esc 取消）")
+      Text("在所选屏幕上拖拽框选…（Esc 取消）")
     case .starting:
       Text("准备录制中…")
       Button("取消") { model.stop() }
@@ -498,7 +549,7 @@ struct Screen2GifApp: App {
         watermarkEnabled: false, watermarkText: "", smooth: true)
       do {
         try logger.write(track, to: trackURL)
-        Converter.convert(mov: movURL, regionPicked: false, settings: settings, trackURL: trackURL) { result in
+        Converter.convert(mov: movURL, regionPicked: false, settings: settings, trackURL: trackURL, inputDuration: seconds) { result in
           switch result {
           case .success(let gif):
             print("GIF \(gif.path)")

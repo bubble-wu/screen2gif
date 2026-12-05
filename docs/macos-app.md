@@ -6,11 +6,11 @@
 
 ## 下载与首次打开
 
-[下载 DMG · v1.5.0](https://github.com/bubble-wu/screen2gif/releases/download/v1.5.0/screen2gif-v1.5.0-macOS-arm64.dmg) · [备用 ZIP](https://github.com/bubble-wu/screen2gif/releases/download/v1.5.0/screen2gif-v1.5.0-macOS.zip)· [所有版本](https://github.com/bubble-wu/screen2gif/releases)
+[下载 DMG · v1.7.0](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.0/screen2gif-v1.7.0-macOS-arm64.dmg) · [所有版本](https://github.com/bubble-wu/screen2gif/releases)
 
 预编译包适用于 **macOS 15+、Apple Silicon（M1 及更新芯片）**。Intel Mac 请参考[从源码构建](development.md)。App 已内置转码 CLI，移动 App 不依赖仓库位置；Node.js ≥ 18 和 ffmpeg / ffprobe 仍需另行安装。
 
-1. 双击 DMG，把 `screen2gif.app` 拖到 `Applications`。复制完成后在访达侧栏推出 `screen2gif` 磁盘，再从「应用程序」打开 App；不要直接运行磁盘里的副本。备用 ZIP 则解压后把 App 拖入「应用程序」。
+1. 双击 DMG，把 `screen2gif.app` 拖到 `Applications`。复制完成后在访达侧栏推出 `screen2gif` 磁盘，再从「应用程序」打开 App；不要直接运行磁盘里的副本。
 2. 当前包使用自签名证书，尚未使用 Apple Developer ID 签名和公证。若提示「Apple 无法验证是否包含恶意软件」或「无法验证开发者」，按下面的[安全提示排查](#安全提示排查)处理。
 3. 菜单提示「安装缺失依赖…」时，点击安装（需要已有 [Homebrew](https://brew.sh)）；也可以自行在终端执行 `brew install node ffmpeg`。
 4. 在「系统设置 → 隐私与安全性 → 屏幕与系统录音」中启用 `screen2gif`；列表没有时点 `+`，选择「应用程序」中的 `screen2gif.app`。授权后退出并重新打开 App。
@@ -43,12 +43,12 @@ DMG 只提供拖拽安装界面，不会自动完成 Apple 公证、安装 Node.
 先从 Releases 重新下载，再对照同一版本的 `SHA256SUMS.txt` 校验下载文件；不一致时不要继续安装。DMG 还可以检查镜像完整性：
 
 ```sh
-shasum -a 256 ~/Downloads/screen2gif-v1.5.0-macOS-arm64.dmg
-hdiutil verify ~/Downloads/screen2gif-v1.5.0-macOS-arm64.dmg
+shasum -a 256 ~/Downloads/screen2gif-v1.7.0-macOS-arm64.dmg
+hdiutil verify ~/Downloads/screen2gif-v1.7.0-macOS-arm64.dmg
 codesign --verify --strict /Applications/screen2gif.app
 ```
 
-SHA-256 应与 [v1.5.0 校验文件](https://github.com/bubble-wu/screen2gif/releases/download/v1.5.0/SHA256SUMS.txt) 中对应文件名的值一致。镜像与代码签名校验能发现下载或复制损坏，不等于 Apple 已确认软件没有恶意内容。校验失败时重新下载与复制；仍失败请在 [Issues](https://github.com/bubble-wu/screen2gif/issues) 附上系统版本、提示原文和校验结果。
+SHA-256 应与 [v1.7.0 校验文件](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.0/SHA256SUMS.txt) 中对应文件名的值一致。镜像与代码签名校验能发现下载或复制损坏，不等于 Apple 已确认软件没有恶意内容。校验失败时重新下载与复制；仍失败请在 [Issues](https://github.com/bubble-wu/screen2gif/issues) 附上系统版本、提示原文和校验结果。
 
 ### 会损坏你的电脑／包含恶意软件
 
@@ -56,7 +56,9 @@ SHA-256 应与 [v1.5.0 校验文件](https://github.com/bubble-wu/screen2gif/rel
 
 ## 录制与导出
 
-菜单栏点击取景框图标，选择「录制全屏」或「框选区域录制…」。框选时在屏幕上拖拽，Esc 取消。录制中点击状态条的「停止」，或按停止快捷键；结束后自动转码，默认在访达中显示 GIF。
+菜单栏点击取景框图标，选择「录制全屏」或「框选区域录制…」。框选时在所选屏幕上拖拽，Esc 取消。录制中点击状态条的「停止」，或按停止快捷键；结束后自动转码，默认在访达中显示 GIF。
+
+「显示器」子菜单列出当前已连接的屏幕，标出主屏、系统名称和分辨率，重名时再加序号。默认仍是主屏。全屏和框选都使用这块屏幕；所选屏幕断开后自动回到主屏。选择会记住，下次启动仍生效，断开期间不会崩溃。
 
 GIF 默认存桌面，可在「设置… → 输出位置」中更改；菜单里的「打开 GIF 存储目录」会打开当前输出文件夹。目录移动或无法访问时会提示重新选择。
 
@@ -74,7 +76,7 @@ GIF 默认存桌面，可在「设置… → 输出位置」中更改；菜单�
 
 ![框选录制：状态条悬在选区上方，不入镜](../screenshots/region-picker.png)
 
-录制中屏幕顶部会出现一条深色胶囊状态条（全屏和框选共用同一套）：红色 REC 圆点每秒闪烁、等宽数字计时、右侧「停止」按钮点一下即停——不用再去找菜单栏图标。它对鼠标点击生效但**不抢焦点**（nonactivating panel），点停止不会把正在演示的应用晃出去。框选时状态条在选区正上方（选区外，天然不入镜；选区贴屏幕顶时移入选区内）；全屏时在主屏顶部菜单栏下方，靠 `SCContentFilter(excludingWindows:)` 从采集里剔除，**不会被录进成片**。
+录制中屏幕顶部会出现一条深色胶囊状态条（全屏和框选共用同一套）：红色 REC 圆点每秒闪烁、等宽数字计时、右侧「停止」按钮点一下即停——不用再去找菜单栏图标。它对鼠标点击生效但**不抢焦点**（nonactivating panel），点停止不会把正在演示的应用晃出去。框选时状态条在选区正上方（选区外，天然不入镜；选区贴屏幕顶时移入选区内）；全屏时在所选屏幕顶部（主屏则在菜单栏下方），靠 `SCContentFilter(excludingWindows:)` 从采集里剔除，**不会被录进成片**。
 
 框选录制时选区四周是四个细角标（取景框风，白色 halo + 深灰主线，深浅背景都清晰），不画边、中间零遮挡。框选确认的一瞬间：选区内容先深虚化、再与角标收拢同步拉清晰（`SCScreenshotManager` 抓一帧快照 + CoreImage 高斯半径收敛），到位后角标闪一下——「对焦完成且采集就绪 = 录制开始」，Glass 提示音会等待对焦动画和实际写入都就绪；准备时显示「准备录制…」，可以取消，REC 和计时不会提前出现。这段开场只给你看：overlay 窗口本来就在采集剔除名单里，虚化与角标都不会录进成片。
 
@@ -84,7 +86,7 @@ GIF 默认存桌面，可在「设置… → 输出位置」中更改；菜单�
 
 「开机自启动」在首次启动新版时默认注册到 macOS 登录项（用户登录 Mac 后启动并常驻菜单栏）。之后关闭不会被下次启动重新开启。在系统设置中修改登录项后，回到 app 会刷新真实状态；若 macOS 要求批准，会显示说明和「打开系统登录项设置」，不会把等待批准当作已开启。注册失败同样显示原因，可通过开关重试。实现使用 `SMAppService.mainApp`，无需另装后台脚本。
 
-搜索按分区筛选；「恢复全部默认」恢复输出、画质、提示音、导出后显示、水印、快捷键和默认开启的登录项。预计体积显示「—」，悬停说明录制时长、区域与画面变化会影响最终体积。
+搜索按分区筛选；「恢复全部默认」恢复输出、画质、提示音、导出后显示、水印、显示器（回到主屏）、快捷键和默认开启的登录项。预计体积显示「—」，悬停说明录制时长、区域与画面变化会影响最终体积。
 
 | 画质 | 输出宽度上限 | 关键帧率上限 | 关键帧总数上限 | 适用 |
 |---|---|---|---|---|
@@ -110,7 +112,7 @@ GIF 默认存桌面，可在「设置… → 输出位置」中更改；菜单�
 
 ## 已知限制与故障排查
 
-- App 的全屏录制与框选均使用主屏，副屏内容不会入镜；CLI 可通过 `--display` 指定显示器。
+- 菜单「显示器」选择要录制的屏幕（默认主屏）。全屏与框选都使用该屏幕；所选屏幕断开时回到主屏。CLI 仍可用 `--display` 指定显示器。
 - 缺屏幕录制权限时，菜单会出现「打开屏幕录制设置…」；授权后如仍失败，退出并重新打开 App。
 - 缺 Node.js / ffmpeg 时，菜单会出现「安装缺失依赖…」；没有 Homebrew 时会打开其官网。
 - 录制会话卡住时，可运行 `killall ControlCenter`（菜单栏会重启）或注销登录后重录。不要用 `kill -9` 强行结束录制。
