@@ -6,7 +6,7 @@
 
 ## 下载与首次打开
 
-[下载 DMG · v1.7.0](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.0/screen2gif-v1.7.0-macOS-arm64.dmg) · [所有版本](https://github.com/bubble-wu/screen2gif/releases)
+[下载 DMG · v1.7.1](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.1/screen2gif-v1.7.1-macOS-arm64.dmg) · [所有版本](https://github.com/bubble-wu/screen2gif/releases)
 
 预编译包适用于 **macOS 15+、Apple Silicon（M1 及更新芯片）**。Intel Mac 请参考[从源码构建](development.md)。App 已内置转码 CLI，移动 App 不依赖仓库位置；Node.js ≥ 18 和 ffmpeg / ffprobe 仍需另行安装。
 
@@ -43,12 +43,12 @@ DMG 只提供拖拽安装界面，不会自动完成 Apple 公证、安装 Node.
 先从 Releases 重新下载，再对照同一版本的 `SHA256SUMS.txt` 校验下载文件；不一致时不要继续安装。DMG 还可以检查镜像完整性：
 
 ```sh
-shasum -a 256 ~/Downloads/screen2gif-v1.7.0-macOS-arm64.dmg
-hdiutil verify ~/Downloads/screen2gif-v1.7.0-macOS-arm64.dmg
+shasum -a 256 ~/Downloads/screen2gif-v1.7.1-macOS-arm64.dmg
+hdiutil verify ~/Downloads/screen2gif-v1.7.1-macOS-arm64.dmg
 codesign --verify --strict /Applications/screen2gif.app
 ```
 
-SHA-256 应与 [v1.7.0 校验文件](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.0/SHA256SUMS.txt) 中对应文件名的值一致。镜像与代码签名校验能发现下载或复制损坏，不等于 Apple 已确认软件没有恶意内容。校验失败时重新下载与复制；仍失败请在 [Issues](https://github.com/bubble-wu/screen2gif/issues) 附上系统版本、提示原文和校验结果。
+SHA-256 应与 [v1.7.1 校验文件](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.1/SHA256SUMS.txt) 中对应文件名的值一致。镜像与代码签名校验能发现下载或复制损坏，不等于 Apple 已确认软件没有恶意内容。校验失败时重新下载与复制；仍失败请在 [Issues](https://github.com/bubble-wu/screen2gif/issues) 附上系统版本、提示原文和校验结果。
 
 ### 会损坏你的电脑／包含恶意软件
 

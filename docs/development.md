@@ -39,7 +39,7 @@ ditto -c -k --sequesterRsrc --keepParent native/build/screen2gif.app \
   "native/build/screen2gif-v${S2G_VERSION}-macOS.zip"
 ```
 
-发布前确认实际二进制架构（`file native/build/screen2gif.app/Contents/MacOS/screen2gif`），并在下载说明中注明。当前 v1.7.0 发布包为 arm64。
+发布前确认实际二进制架构（`file native/build/screen2gif.app/Contents/MacOS/screen2gif`），并在下载说明中注明。当前 v1.7.1 发布包为 arm64。
 
 ## 签名与权限
 
