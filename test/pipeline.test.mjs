@@ -1,17 +1,24 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ffmpeg, ffprobe, normalizeCrop, watermarkLayout } from '../lib/video.mjs';
+import { graphFileOptionFromProbe, smoothMp4Path } from '../lib/smooth.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 's2g-tests-'));
 const cli = fileURLToPath(new URL('../bin/screen2gif', import.meta.url));
 const mock = fileURLToPath(new URL('./fixtures/mock-capture.cjs', import.meta.url));
-after(() => execFileSync('/usr/bin/trash', [root]));
+after(async () => {
+  try {
+    execFileSync('/usr/bin/trash', [root], { stdio: 'ignore' });
+  } catch {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 const w = 160, h = 120;
 function makeVideo(name, count, fps, pixel) {
   const input = Buffer.alloc(w * h * 3 * count);
@@ -24,10 +31,12 @@ function makeVideo(name, count, fps, pixel) {
   return path;
 }
 const normal = makeVideo('normal', 90, 30, n => n < 30 ? [255, 0, 0] : n < 60 ? [0, 255, 0] : [0, 0, 255]);
-function convert(input, name, args = [], env = process.env) {
-  const output = join(root, name + '.gif');
+function convertTo(input, output, args = [], env = process.env) {
   const result = execFileSync(cli, ['convert', input, '-o', output, '--json', ...args], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(result);
+}
+function convert(input, name, args = [], env = process.env) {
+  return convertTo(input, join(root, name + '.gif'), args, env);
 }
 function colors(gif) {
   const buffer = execFileSync(ffmpeg, ['-v', 'error', '-i', gif, '-vf', 'scale=1:1', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
@@ -210,4 +219,130 @@ test('ready-file never appears during countdown and contains timestamp when publ
 
 test('invalid crop fails with a useful diagnostic', () => {
   assert.throws(() => convert(normal, 'invalid', ['--crop', '0,0,999,999']), error => error.status === 1 && error.stderr.includes('超出源画面'));
+});
+
+test('smooth filtergraph file flag follows the installed ffmpeg', () => {
+  assert.equal(graphFileOptionFromProbe('No such file or directory'), '-filter_complex_script');
+  assert.equal(graphFileOptionFromProbe("Unrecognized option 'filter_complex_script'.\nError splitting the argument list: Option not found\n"), '-/filter_complex');
+});
+
+test('smooth mp4 path is derived from the base name and never matches the gif', () => {
+  assert.equal(smoothMp4Path('/tmp/out.gif'), '/tmp/out.mp4');
+  assert.equal(smoothMp4Path('/tmp/noext'), '/tmp/noext.mp4');
+  assert.equal(smoothMp4Path('/tmp/dir/clip.GIF'), '/tmp/dir/clip.mp4');
+  const collided = smoothMp4Path('/tmp/same.mp4');
+  assert.notEqual(collided, '/tmp/same.mp4');
+  assert.equal(collided, '/tmp/same.mp4.mp4');
+});
+
+function writeTrack(name, dur, w, h) {
+  const path = join(root, name + '.json');
+  const points = [0, dur / 2, dur].map((t, i) => ({
+    t: +t.toFixed(3),
+    x: Math.round(w * (0.25 + 0.2 * i)),
+    y: Math.round(h * (0.3 + 0.15 * i)),
+  }));
+  return writeFile(path, JSON.stringify({ points, clicks: [Math.min(dur / 3, dur)] })).then(() => path);
+}
+
+test('smooth mode honors width 0, fps, frame cap, watermark, and distinct mp4 names', async () => {
+  const wide = join(root, 'smooth-wide.mkv');
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'testsrc2=size=1000x80:rate=4:duration=0.5', '-c:v', 'ffv1', wide]);
+  const wideTrack = await writeTrack('smooth-wide', 0.5, 1000, 80);
+  const sized = convert(wide, 'smooth-source', ['--smooth', '--track', wideTrack, '--width', '0', '--fps', '1', '--max-frames', '30']);
+  const info = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_entries',
+    'stream=width,height', '-of', 'json', sized.gif])).streams[0];
+  // Source pixels, plus the padded canvas. The old 1280 fallback would have been ~1278 wide.
+  assert.equal(info.width, 1376);
+  assert.equal(info.height, 120);
+  assert.equal(sized.mp4, join(root, 'smooth-source.mp4'));
+  assert.notEqual(sized.mp4, sized.gif);
+  assert((await stat(sized.mp4)).size > 0);
+
+  const motion = join(root, 'smooth-motion.mkv');
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'testsrc2=size=48x36:rate=8:duration=2', '-c:v', 'ffv1', motion]);
+  const motionTrack = await writeTrack('smooth-motion', 2, 48, 36);
+  const paced = convert(motion, 'smooth-fps', ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '5', '--max-frames', '100']);
+  assert(paced.frames >= 8 && paced.frames <= 12, `expected ~10 frames at 5fps, got ${paced.frames}`);
+  const capped = convert(motion, 'smooth-cap', ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '10', '--max-frames', '4']);
+  assert(capped.frames >= 1 && capped.frames <= 4, `frame cap ignored, got ${capped.frames}`);
+
+  const overlay = join(root, 'smooth-mark.png');
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'color=white@0.9:size=80x20,format=rgba', '-frames:v', '1', overlay]);
+  const plain = convert(motion, 'smooth-plain', ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '2', '--max-frames', '30']);
+  const marked = convert(motion, 'smooth-marked', ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '2', '--max-frames', '30', '--watermark-overlay', overlay]);
+  const decode = path => execFileSync(ffmpeg, ['-v', 'error', '-i', path, '-fps_mode',
+    'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  assert.notDeepEqual(decode(plain.gif), decode(marked.gif));
+  assert.equal(marked.mp4.endsWith('.mp4'), true);
+
+  const noext = convertTo(motion, join(root, 'noext'), ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '2', '--max-frames', '30']);
+  const same = convertTo(motion, join(root, 'same.mp4'), ['--smooth', '--track', motionTrack, '--width', '48', '--fps', '2', '--max-frames', '30']);
+  assert.equal(noext.mp4, join(root, 'noext.mp4'));
+  assert.notEqual(noext.mp4, noext.gif);
+  assert.equal(same.mp4, join(root, 'same.mp4.mp4'));
+  assert.notEqual(same.mp4, same.gif);
+  for (const result of [noext, same]) {
+    const kind = execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format=format_name', '-of', 'csv=p=0', result.gif], { encoding: 'utf8' });
+    assert(kind.includes('gif'), kind);
+    assert((await stat(result.mp4)).size > 0);
+  }
+});
+
+test('a 60s+ smooth render keeps ffmpeg argv small', async () => {
+  const input = join(root, 'smooth-long.mkv');
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'testsrc2=size=32x24:rate=1:duration=61', '-c:v', 'ffv1', input]);
+  const track = await writeTrack('smooth-long', 61, 32, 24);
+  const log = join(root, 'argv-log.jsonl');
+  const wrapper = join(root, 'ffmpeg-argv.mjs');
+  await writeFile(wrapper, `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const args = process.argv.slice(2);
+const size = (s) => Buffer.byteLength(String(s));
+const scriptAt = ['-filter_complex_script', '-/filter_complex'].map((flag) => args.indexOf(flag)).find((i) => i >= 0);
+let script = false;
+let graphBytes = 0;
+let sendcmd = false;
+if (scriptAt >= 0) {
+  try {
+    const graph = readFileSync(args[scriptAt + 1], 'utf8');
+    script = true;
+    graphBytes = Buffer.byteLength(graph);
+    sendcmd = graph.includes('sendcmd=');
+  } catch { /* capability probe points at a file that is not there yet */ }
+}
+appendFileSync(process.env.ARGV_LOG, JSON.stringify({
+  maxArg: args.reduce((m, a) => Math.max(m, size(a)), 0),
+  total: args.reduce((m, a) => m + size(a) + 1, 0),
+  script, graphBytes, sendcmd,
+}) + '\\n');
+const r = spawnSync(process.env.REAL_FFMPEG, args, { stdio: 'inherit' });
+process.exit(r.status === null ? 1 : r.status);
+`);
+  await chmod(wrapper, 0o755);
+  const result = convert(input, 'smooth-long', ['--smooth', '--track', track, '--fps', '1', '--max-frames', '600', '--width', '0'], {
+    ...process.env,
+    S2G_FFMPEG: wrapper,
+    ARGV_LOG: log,
+    REAL_FFMPEG: ffmpeg,
+  });
+  const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const scripted = lines.filter((line) => line.script);
+  assert(scripted.length > 0, 'smooth graph was not loaded from a file');
+  assert(scripted.every((line) => line.sendcmd && line.graphBytes < 20000),
+    'camera motion grew the filtergraph instead of using sendcmd');
+  for (const line of lines) {
+    assert(line.maxArg < 32 * 1024, `argv argument is ${line.maxArg} bytes`);
+    assert(line.total < 64 * 1024, `argv total is ${line.total} bytes`);
+  }
+  assert(result.gifDuration >= 60, `condensed away the long timeline: ${result.gifDuration}s`);
+  assert(result.frames >= 50, `long render produced only ${result.frames} frames`);
+  assert.equal(result.mp4, join(root, 'smooth-long.mp4'));
+  assert((await stat(result.gif)).size > 0);
+  assert((await stat(result.mp4)).size > 0);
 });

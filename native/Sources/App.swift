@@ -256,14 +256,19 @@ final class Model: ObservableObject {
         try cursorLogger.write(track, to: url)
         trackURL = url
       } catch {
+        try? FileManager.default.removeItem(at: mov)
         self.fail(error)
         return
       }
     }
     Converter.convert(mov: mov, regionPicked: regionPicked, settings: settings, trackURL: trackURL, inputDuration: inputDuration) { [weak self] result in
       DispatchQueue.main.async {
-        guard let self else { return }
         if let trackURL { try? FileManager.default.removeItem(at: trackURL) }
+        // Raw capture is only an export input. Drop it on success and on
+        // failure; a crash mid-export is swept from the temp directory at
+        // the next launch (there is no retry that reuses this file).
+        try? FileManager.default.removeItem(at: mov)
+        guard let self else { return }
         // A newer session may own the UI by now; only touch phase/status when
         // this export is still the current one, and never reveal Finder over
         // an in-progress recording.
@@ -271,7 +276,6 @@ final class Model: ObservableObject {
         switch result {
         case .success(let gif):
           dbg("converted: \(gif.path)")
-          try? FileManager.default.removeItem(at: mov)
           if current {
             self.activeID = nil
             self.phase = .idle
@@ -435,6 +439,7 @@ final class OutputTail: @unchecked Sendable {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
+    TempRecordings.sweepAbandonedCaptures()
     LaunchAtLogin.shared.start()
     if CommandLine.arguments.contains("--settings") { SettingsWindowController.shared.open() }
   }

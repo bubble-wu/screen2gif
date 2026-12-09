@@ -80,7 +80,7 @@ fi
 wait "$S2G_PID"
 ```
 
-`--json` 成功时在 stdout 输出单行结果（`gif` 路径、`bytes`、`frames`、`keyframes`、`gifDuration`、`crop`、`elapsed`，`--then` 时含 `commandExit`），供程序化取用，`frames` / `gifDuration` 读取编码后成品，`keyframes` 是参与编码的关键帧数（GIF 会额外写入尾帧）；`--json` / `-q` 下子命令输出转到 stderr，stdout 只保留结果。时长宁长勿短：静止画面会被关键帧抽取与 `--max-gap` 压掉，多录不亏。
+`--json` 成功时在 stdout 输出单行结果（`gif` 路径、`bytes`、`frames`、`keyframes`、`gifDuration`、`crop`、`elapsed`，`--then` 时含 `commandExit`，平滑模式另含 `mp4`），供程序化取用，`frames` / `gifDuration` 读取编码后成品，`keyframes` 是参与编码的关键帧数（GIF 会额外写入尾帧）；`--json` / `-q` 下子命令输出转到 stderr，stdout 只保留结果。时长宁长勿短：静止画面会被关键帧抽取与 `--max-gap` 压掉，多录不亏。
 
 ## 转码管线
 

@@ -52,11 +52,13 @@ struct ExportSettings: Sendable {
       + (regionPicked ? ["--crop", "off"] : [])
   }
 
-  /// Smooth mode bypasses the keyframe pipeline entirely; the cursor track
-  /// sidecar drives camera + rendered cursor.
+  /// Smooth mode bypasses the keyframe pipeline; the cursor track drives the
+  /// camera and rendered cursor. Width, playback fps, and the frame cap still
+  /// follow the quality preset (width 0 keeps source pixels).
   func smoothArguments(input: URL, output: URL, track: URL) -> [String] {
     ["convert", input.path, "-o", output.path, "--smooth", "--track", track.path,
-     "--width", String(quality.width)]
+     "--width", String(quality.width), "--fps", String(quality.fps),
+     "--max-frames", String(quality.frameCap)]
   }
 }
 
