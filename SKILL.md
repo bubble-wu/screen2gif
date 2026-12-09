@@ -69,7 +69,7 @@ wait                                                                          # 
 
 - 时长宁长勿短：静止画面会被关键帧抽取和 `--max-gap` 压掉，多录不亏，只是转码稍慢。
 - `--region window` 在录制启动时解析前台窗口；命令会切换焦点的话，用固定 `--region x,y,w,h` 更稳。
-- 成功后取结果：加 `--json`，stdout 输出单行 JSON（`gif` 路径 / `bytes` / `frames` / `keyframes` / `gifDuration` / `crop` / `elapsed`，`--then` 时含 `commandExit`），不用解析人话日志；`frames`/`gifDuration` 来自编码后成品，`keyframes` 为逻辑关键帧数。`--json`/`-q` 下子命令输出转到 stderr。
+- 成功后取结果：加 `--json`，stdout 输出单行 JSON（`gif` 路径 / `bytes` / `frames` / `keyframes` / `gifDuration` / `crop` / `elapsed`，`--then` 时含 `commandExit`，平滑模式另含 `mp4`），不用解析人话日志；`frames`/`gifDuration` 来自编码后成品，`keyframes` 为逻辑关键帧数。`--json`/`-q` 下子命令输出转到 stderr。
 
 ## 常用参数
 

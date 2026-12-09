@@ -243,6 +243,7 @@ struct RegressionTests {
       let expected = [(ExportQuality.clear, "0", "20", "600", "high"),
                       (.balanced, "1440", "12", "360", "default"),
                       (.compact, "720", "8", "180", "default")]
+      let track = URL(fileURLWithPath: "/tmp/光标.json")
       for (quality, width, fps, cap, sensitivity) in expected {
         let settings = ExportSettings(directory: destination.deletingLastPathComponent(),
           quality: quality, playSounds: true, revealAfterExport: true)
@@ -251,6 +252,9 @@ struct RegressionTests {
                         "--fps", fps, "--max-frames", cap, "--sensitivity", sensitivity])
         expect(settings.arguments(input: source, output: destination, regionPicked: true)
           == args + ["--crop", "off"])
+        expect(settings.smoothArguments(input: source, output: destination, track: track)
+          == ["convert", source.path, "-o", destination.path, "--smooth", "--track", track.path,
+              "--width", width, "--fps", fps, "--max-frames", cap])
       }
     }
 
@@ -461,6 +465,23 @@ struct RegressionTests {
       expect(AppPreferences(storage: storage).captureDisplayID == 0)
       storage.values["captureDisplayID"] = "nope"
       expect(AppPreferences(storage: storage).captureDisplayID == 0)
+    }
+
+    try check("abandoned raw captures are removed and unrelated temp files stay") {
+      let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("s2g-sweep-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let stale = dir.appendingPathComponent("s2g-\(UUID().uuidString).mov")
+      let sidecar = dir.appendingPathComponent("s2g-track.json")
+      let keep = dir.appendingPathComponent("notes.mov")
+      try Data("mov".utf8).write(to: stale)
+      try Data("{}".utf8).write(to: sidecar)
+      try Data("keep".utf8).write(to: keep)
+      TempRecordings.sweepAbandonedCaptures(in: dir)
+      expect(!FileManager.default.fileExists(atPath: stale.path))
+      expect(FileManager.default.fileExists(atPath: sidecar.path))
+      expect(FileManager.default.fileExists(atPath: keep.path))
     }
 
     check("conversion watchdog scales with duration and smooth mode") {

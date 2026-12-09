@@ -181,6 +181,17 @@ enum Converter {
 }
 
 
+/// Abandoned raw captures (`s2g-*.mov` in the temp directory). Export deletes
+/// its own file when it finishes; this sweep covers a crash or a killed process.
+enum TempRecordings {
+  static func sweepAbandonedCaptures(in directory: URL = FileManager.default.temporaryDirectory) {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+    for name in names where name.hasPrefix("s2g-") && name.hasSuffix(".mov") {
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    }
+  }
+}
+
 // 依赖就位检查 + Homebrew 一键安装：GUI 侧对应 CLI 的 lib/deps.mjs。
 // 启动时查一次，缺了直接在菜单里给「安装缺失依赖」按钮，
 // 用户不用知道 ffmpeg/node/brew 是什么。

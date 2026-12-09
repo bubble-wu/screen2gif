@@ -30,7 +30,9 @@ const HELP = `screen2gif ${VERSION} — 录屏 → 关键帧 → 裁剪 → GIF
 
 平滑模式 (Beta，Screen Studio 风格，仅 convert):
       --smooth            满帧率 + 变焦跟光标 + 渐变衬底 + 渲染光标；
-                          同时产出同名 .mp4。体积比关键帧模式大很多。
+                          同时产出配套 .mp4（按主文件名派生，不会与 GIF 路径相同）。
+                          播放帧率与帧数上限沿用 --fps / --max-frames；
+                          --width 0 保留源像素。体积比关键帧模式大很多。
                           App 里在菜单栏/设置中以 Beta 开关启用（默认关）
       --track <json>      光标轨迹 {points:[{t,x,y}], clicks:[t]}，源像素坐标；
                           --smooth 必填（录制端埋点接入前需自行提供）
@@ -66,7 +68,8 @@ const HELP = `screen2gif ${VERSION} — 录屏 → 关键帧 → 裁剪 → GIF
       --keep-frames       保留关键帧 PNG 到输出目录
       --verbose           打印实际执行的 ffmpeg 命令
   -q, --quiet             只输出结果
-      --json              成功时 stdout 输出单行 JSON（路径/帧数/时长/体积等）
+      --json              成功时 stdout 输出单行 JSON（路径/帧数/时长/体积等；
+                          平滑模式另含 mp4）
   -h, --help              显示帮助
   -V, --version           显示版本`;
 
@@ -228,9 +231,14 @@ async function convert(input, opts) {
       const track = JSON.parse(await readFile(opts.track, 'utf8'));
       if (!Array.isArray(track.points) || !track.points.length) fail('--track 的 points 不能为空');
       log('  平滑模式 满帧率 + 变焦跟光标');
+      const watermark = opts.watermarkOverlay ? {
+        path: opts.watermarkOverlay,
+        imageSize: await probe(opts.watermarkOverlay),
+      } : null;
       const res = await renderSmooth({
         input, out: opts.out, track, work,
-        fps: 30, outFps: 15, width: opts.width,
+        fps: opts.fps, outFps: opts.fps, width: opts.width, maxFrames: opts.maxFrames,
+        watermark,
         quiet: opts.quiet, verbose: opts.verbose, label: '平滑渲染',
       });
       log(`  画布 ${res.canvas.w}x${res.canvas.h}  MP4 ${basename(res.mp4)}`);
@@ -442,6 +450,7 @@ async function main() {
       crop: conv?.crop ?? null,
       elapsed: +((Date.now() - started) / 1000).toFixed(1),
     };
+    if (conv?.mp4) result.mp4 = conv.mp4;
     if (conv?.thenExit !== null && conv?.thenExit !== undefined) result.commandExit = conv.thenExit;
     process.stdout.write(JSON.stringify(result) + '\n');
   } else if (opts.quiet) {
