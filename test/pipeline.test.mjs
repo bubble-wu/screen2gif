@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ffmpeg, ffprobe, normalizeCrop, watermarkLayout } from '../lib/video.mjs';
-import { smoothMp4Path } from '../lib/smooth.mjs';
+import { graphFileOptionFromProbe, smoothMp4Path } from '../lib/smooth.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 's2g-tests-'));
 const cli = fileURLToPath(new URL('../bin/screen2gif', import.meta.url));
@@ -221,6 +221,11 @@ test('invalid crop fails with a useful diagnostic', () => {
   assert.throws(() => convert(normal, 'invalid', ['--crop', '0,0,999,999']), error => error.status === 1 && error.stderr.includes('超出源画面'));
 });
 
+test('smooth filtergraph file flag follows the installed ffmpeg', () => {
+  assert.equal(graphFileOptionFromProbe('No such file or directory'), '-filter_complex_script');
+  assert.equal(graphFileOptionFromProbe("Unrecognized option 'filter_complex_script'.\nError splitting the argument list: Option not found\n"), '-/filter_complex');
+});
+
 test('smooth mp4 path is derived from the base name and never matches the gif', () => {
   assert.equal(smoothMp4Path('/tmp/out.gif'), '/tmp/out.mp4');
   assert.equal(smoothMp4Path('/tmp/noext'), '/tmp/noext.mp4');
@@ -295,14 +300,25 @@ test('a 60s+ smooth render keeps ffmpeg argv small', async () => {
   const log = join(root, 'argv-log.jsonl');
   const wrapper = join(root, 'ffmpeg-argv.mjs');
   await writeFile(wrapper, `#!/usr/bin/env node
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2);
 const size = (s) => Buffer.byteLength(String(s));
+const scriptAt = ['-filter_complex_script', '-/filter_complex'].map((flag) => args.indexOf(flag)).find((i) => i >= 0);
+let script = false;
+let clock = null;
+if (scriptAt >= 0) {
+  try {
+    const graph = readFileSync(args[scriptAt + 1], 'utf8');
+    script = true;
+    clock = { usesFrameIndex: graph.includes('(n/'), usesTimestamp: graph.includes('gte(t,') };
+  } catch { /* capability probe points at a file that is not there yet */ }
+}
 appendFileSync(process.env.ARGV_LOG, JSON.stringify({
   maxArg: args.reduce((m, a) => Math.max(m, size(a)), 0),
   total: args.reduce((m, a) => m + size(a) + 1, 0),
-  script: args.includes('-filter_complex_script'),
+  script,
+  clock,
 }) + '\\n');
 const r = spawnSync(process.env.REAL_FFMPEG, args, { stdio: 'inherit' });
 process.exit(r.status === null ? 1 : r.status);
@@ -315,7 +331,10 @@ process.exit(r.status === null ? 1 : r.status);
     REAL_FFMPEG: ffmpeg,
   });
   const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert(lines.some((line) => line.script), 'smooth graph was not passed via -filter_complex_script');
+  const scripted = lines.filter((line) => line.script);
+  assert(scripted.length > 0, 'smooth graph was not loaded from a file');
+  assert(scripted.every((line) => line.clock?.usesTimestamp && !line.clock.usesFrameIndex),
+    'camera expression must follow frame timestamps, not n/fps');
   for (const line of lines) {
     assert(line.maxArg < 32 * 1024, `argv argument is ${line.maxArg} bytes`);
     assert(line.total < 64 * 1024, `argv total is ${line.total} bytes`);
