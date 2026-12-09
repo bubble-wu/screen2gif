@@ -306,19 +306,20 @@ const args = process.argv.slice(2);
 const size = (s) => Buffer.byteLength(String(s));
 const scriptAt = ['-filter_complex_script', '-/filter_complex'].map((flag) => args.indexOf(flag)).find((i) => i >= 0);
 let script = false;
-let clock = null;
+let graphBytes = 0;
+let sendcmd = false;
 if (scriptAt >= 0) {
   try {
     const graph = readFileSync(args[scriptAt + 1], 'utf8');
     script = true;
-    clock = { usesFrameIndex: graph.includes('(n/'), usesTimestamp: graph.includes('gte(t,') };
+    graphBytes = Buffer.byteLength(graph);
+    sendcmd = graph.includes('sendcmd=');
   } catch { /* capability probe points at a file that is not there yet */ }
 }
 appendFileSync(process.env.ARGV_LOG, JSON.stringify({
   maxArg: args.reduce((m, a) => Math.max(m, size(a)), 0),
   total: args.reduce((m, a) => m + size(a) + 1, 0),
-  script,
-  clock,
+  script, graphBytes, sendcmd,
 }) + '\\n');
 const r = spawnSync(process.env.REAL_FFMPEG, args, { stdio: 'inherit' });
 process.exit(r.status === null ? 1 : r.status);
@@ -333,8 +334,8 @@ process.exit(r.status === null ? 1 : r.status);
   const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const scripted = lines.filter((line) => line.script);
   assert(scripted.length > 0, 'smooth graph was not loaded from a file');
-  assert(scripted.every((line) => line.clock?.usesTimestamp && !line.clock.usesFrameIndex),
-    'camera expression must follow frame timestamps, not n/fps');
+  assert(scripted.every((line) => line.sendcmd && line.graphBytes < 20000),
+    'camera motion grew the filtergraph instead of using sendcmd');
   for (const line of lines) {
     assert(line.maxArg < 32 * 1024, `argv argument is ${line.maxArg} bytes`);
     assert(line.total < 64 * 1024, `argv total is ${line.total} bytes`);
