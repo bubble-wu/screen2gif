@@ -4,6 +4,8 @@ permissions:
   contents: read
 # push and pull_request both fire for the same commit. One macOS job is enough,
 # and a second queued macos-15 job only adds pressure when hosted runners are scarce.
+# A job cancelled in about 15 minutes with no steps and no runner is GitHub
+# failing to assign a hosted machine, not a failure of the signing steps.
 concurrency:
   group: regression-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
