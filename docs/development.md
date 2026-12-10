@@ -45,6 +45,8 @@ ditto -c -k --sequesterRsrc --keepParent native/build/screen2gif.app \
 
 `build.sh` 优先使用钥匙串中的自签名身份 `screen2gif Dev`。固定身份使屏幕录制授权在重建后保持稳定；找不到该身份时会退回 ad-hoc 签名并告警，此时重建后需重新授权。
 
+GitHub Actions（macOS 15）在仓库密钥 `SCREEN2GIF_CERTIFICATE`（证书与私钥的 .p12，base64）和 `SCREEN2GIF_CERTIFICATE_PASSWORD`（该 .p12 的导出密码）都存在时，先把 `screen2gif Dev` 导入临时钥匙串，并信任它用于代码签名。自签名证书不信任时不会出现在 `security find-identity -v -p codesigning` 里，`build.sh` 就会退回 ad-hoc，指定要求变成每次构建都变的 cdhash。信任之后签名的指定要求固定在证书上，升级后屏幕录制授权可以保留。这两个密钥都缺失时（fork、Dependabot）不导入，构建仍使用 ad-hoc 回退。密钥只放在 Actions secrets 里，不写入仓库或日志；任务结束时删除临时钥匙串和解码后的 .p12。
+
 自签名不等于 Apple Developer ID 签名。下载到其他 Mac 后首次打开可能受系统限制，操作见[首次打开说明](macos-app.md#下载与首次打开)。
 
 DMG 打包不会绕过 Gatekeeper。若要让首次打开不再出现未公证提示，需要使用 Apple Developer Program 的 Developer ID Application 证书签名，开启 hardened runtime，按 [Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) 提交并把公证票据附加到分发产物。当前仓库发布包尚未完成此流程，`codesign --verify` 通过不能当作 Gatekeeper 或公证通过。
@@ -65,7 +67,7 @@ codesign --verify --strict native/build/screen2gif.app
 
 - CLI 测试覆盖合成视频、裁剪、限帧、JSON 与 ready-file，不录制真实屏幕。
 - 原生回归测试覆盖会话、超时与取消、窗口、图标、设置持久化和导出参数。
-- GitHub Actions 在 macOS 15 执行上述检查，包括 DMG 打包。
+- GitHub Actions 在 macOS 15 执行上述检查，包括 DMG 打包。密钥齐备时，构建日志中的 `codesign -dvv` 应显示 `Authority=screen2gif Dev`，`codesign -d -r-` 的指定要求基于证书而不是 cdhash；否则该检查失败。
 
 屏幕录制授权、真实录制与导出、多显示器行为、不同系统版本的 UI 需要对应机器验收；自动化测试通过不代表这些项目已通过。
 
