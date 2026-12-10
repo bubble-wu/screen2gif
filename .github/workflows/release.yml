@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
+      - name: Build app
+        run: ./native/build.sh
+
+      - name: Verify code signature
+        run: codesign --verify --strict native/build/screen2gif.app
+
+      - name: Package DMG
+        run: ./native/package-dmg.sh
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            native/build/*.dmg
+            native/build/*.dmg.sha256
+          generate_release_notes: true
