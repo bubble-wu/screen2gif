@@ -226,6 +226,11 @@ jobs:
         if: always()
         run: |
           set +e
+          # security can wait forever on a GUI authorization dialog. The alarm
+          # survives exec, so a stuck command is killed instead of holding the runner.
+          bounded() {
+            perl -e 'alarm shift; exec @ARGV' 20 "$@"
+          }
           keychain="$RUNNER_TEMP/screen2gif-signing.keychain-db"
           p12="$RUNNER_TEMP/screen2gif-signing.p12"
           pem="$RUNNER_TEMP/screen2gif-signing.pem"
@@ -233,16 +238,14 @@ jobs:
           if [ -f "$marker" ]; then
             original="$(sed -n '1p' "$marker")"
             if [ -n "$original" ]; then
-              security default-keychain -s "$original" || echo "warning: could not restore the default keychain"
+              bounded security default-keychain -s "$original" || echo "warning: could not restore the default keychain"
             fi
             rm -f "$marker"
           fi
           if [ -f "$keychain" ]; then
-            security delete-keychain "$keychain" || echo "warning: could not delete the temporary keychain"
+            bounded security delete-keychain "$keychain" || echo "warning: could not delete the temporary keychain"
           fi
-          if [ -f "$pem" ]; then
-            sudo -n security remove-trusted-cert -d "$pem" || echo "warning: could not remove the temporary code signing trust"
-            sudo -n security delete-certificate -c "screen2gif Dev" /Library/Keychains/System.keychain || true
-          fi
+          # The runner disk is discarded. Do not touch the system trust store here:
+          # remove-trusted-cert and delete-certificate wait on an admin dialog.
           rm -f "$p12" "$pem"
           exit 0
