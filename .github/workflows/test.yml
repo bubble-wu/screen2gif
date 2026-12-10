@@ -105,8 +105,17 @@ jobs:
 
           # Self-signed certs stay CSSMERR_TP_NOT_TRUSTED until trusted for the
           # codeSign policy, so codesign and find-identity -v ignore them.
-          sudo -n security add-trusted-cert -d -r trustRoot -p codeSign \
-            -k /Library/Keychains/System.keychain "$CERT_PEM"
+          # Hosted runners sometimes refuse the trust change until the admin
+          # right allows it; that change lives only on this ephemeral machine.
+          trust_cert() {
+            sudo -n security add-trusted-cert -d -r trustRoot -p codeSign \
+              -k /Library/Keychains/System.keychain "$CERT_PEM"
+          }
+          if ! trust_cert; then
+            echo "Allowing the admin trust-settings change for this runner."
+            sudo -n security authorizationdb write com.apple.trust-settings.admin allow
+            trust_cert
+          fi
 
           current_list="$(security list-keychains -d user)"
           search_list=("$KEYCHAIN")
