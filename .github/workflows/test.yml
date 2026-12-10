@@ -2,6 +2,11 @@ name: Regression checks
 on: [push, pull_request]
 permissions:
   contents: read
+# push and pull_request both fire for the same commit. One macOS job is enough,
+# and a second queued macos-15 job only adds pressure when hosted runners are scarce.
+concurrency:
+  group: regression-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
 jobs:
   macos:
     runs-on: macos-15
