@@ -1,4 +1,4 @@
-[中文](README.md) · English
+[简体中文](README.zh-CN.md) · English
 
 <img src="native/Resources/AppIcon.png" width="72" alt="screen2gif app icon">
 

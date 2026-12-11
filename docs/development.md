@@ -1,6 +1,6 @@
 # 开发与构建
 
-[返回首页](../README.md) · [CLI 使用说明](cli.md) · [macOS App 使用说明](macos-app.md)
+[返回首页](../README.zh-CN.md) · [CLI 使用说明](cli.md) · [macOS App 使用说明](macos-app.md)
 
 ## 从源码构建
 
