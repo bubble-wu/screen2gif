@@ -1,8 +1,20 @@
+中文 · [English](README.en.md)
+
 <img src="native/Resources/AppIcon.png" width="72" alt="screen2gif 应用图标">
 
 # screen2gif
 
 把 macOS 屏幕操作变成便于分享的 GIF：保留画面变化，裁掉静止区域，压缩等待时间。
+
+同一次示例操作，分别用关键帧模式和平滑模式导出。
+
+<img src="docs/demo/keyframe-mode.gif" width="720" alt="关键帧模式：勾选清单、输入 Share the GIF 并添加一项。只保留变化帧，光标停在被点中的文字和按钮上。">
+
+关键帧模式。保留变化帧，静止画面合并成停留。
+
+<img src="docs/demo/smooth-mode.gif" width="720" alt="平滑模式（Beta）：同一段清单操作。变焦跟随光标，渐变衬底，圆角窗口，并渲染光标。">
+
+平滑模式（Beta）。满帧率，变焦跟随光标，渐变衬底，渲染光标。
 
 **[下载 macOS App · DMG · v1.7.1](https://github.com/bubble-wu/screen2gif/releases/download/v1.7.1/screen2gif-v1.7.1-macOS-arm64.dmg)** · [所有版本](https://github.com/bubble-wu/screen2gif/releases) · [下载 CLI 源码](https://github.com/bubble-wu/screen2gif/archive/refs/heads/main.zip)
 
