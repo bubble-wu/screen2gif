@@ -1,6 +1,6 @@
 # CLI 使用说明
 
-[返回首页](../README.md) · [macOS App 使用说明](macos-app.md)
+[返回首页](../README.zh-CN.md) · [macOS App 使用说明](macos-app.md)
 
 ## 依赖
 

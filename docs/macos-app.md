@@ -1,6 +1,6 @@
 # macOS App 使用说明
 
-[返回首页](../README.md) · [CLI 使用说明](cli.md)
+[返回首页](../README.zh-CN.md) · [CLI 使用说明](cli.md)
 
 ![菜单栏入口](../screenshots/menu.png)
 
