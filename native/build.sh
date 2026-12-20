@@ -61,8 +61,12 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # 必须用固定身份签名而不是 ad-hoc：ad-hoc 的 designated requirement 就是 cdhash，
 # 每次重建都变，TCC 的屏幕录制授权随之失效，用户得反复去系统设置里重加。
 # 证书 "screen2gif Dev" 是自签名根（login keychain 里受信任），DR 只认证书哈希。
-IDENTITY="screen2gif Dev"
-if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
+IDENTITY="${SCREEN2GIF_SIGNING_IDENTITY:-screen2gif Dev}"
+if ! security find-identity -v -p codesigning 2>/dev/null | grep -Fiq -- "$IDENTITY"; then
+  if [ "${SCREEN2GIF_SIGNING_REQUIRED:-0}" != 0 ]; then
+    echo "error: 缺少指定的签名身份，停止构建" >&2
+    exit 1
+  fi
   echo "warning: 找不到签名身份 \"$IDENTITY\"，退回 ad-hoc；重建后屏幕录制授权会失效" >&2
   IDENTITY="-"
 fi

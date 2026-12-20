@@ -11,6 +11,10 @@ permissions:
 jobs:
   release:
     runs-on: macos-15
+    env:
+      # A release must never fall back to an ad-hoc signature. Missing or
+      # incomplete secrets fail in import-signing-cert.sh before the build.
+      SCREEN2GIF_SIGNING_REQUIRED: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -21,19 +25,42 @@ jobs:
       - name: Install ffmpeg
         run: brew install ffmpeg
 
+      - name: Verify tag matches app and CLI version
+        run: bash native/ci/verify-release-version.sh
+
+      - run: npm test
+
+      - run: npm run test:native
+
+      - name: Import screen2gif Dev signing certificate
+        env:
+          SCREEN2GIF_CERTIFICATE: ${{ secrets.SCREEN2GIF_CERTIFICATE }}
+          SCREEN2GIF_CERTIFICATE_PASSWORD: ${{ secrets.SCREEN2GIF_CERTIFICATE_PASSWORD }}
+        run: bash native/ci/import-signing-cert.sh
+
       - name: Build app
         run: ./native/build.sh
 
       - name: Verify code signature
-        run: codesign --verify --strict native/build/screen2gif.app
+        run: bash native/ci/verify-signature.sh native/build/screen2gif.app
 
       - name: Package DMG
         run: ./native/package-dmg.sh
+
+      - name: Verify release artifacts
+        id: assets
+        run: bash native/ci/verify-release-assets.sh
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            native/build/*.dmg
-            native/build/*.dmg.sha256
+            ${{ steps.assets.outputs.dmg }}
+            ${{ steps.assets.outputs.dmg }}.sha256
+            native/build/SHA256SUMS.txt
+          fail_on_unmatched_files: true
           generate_release_notes: true
+
+      - name: Remove temporary signing keychain
+        if: always()
+        run: bash native/ci/cleanup-signing.sh
